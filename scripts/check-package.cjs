@@ -13,6 +13,7 @@ try {
   for (const name of names) assert.ok(allowed.test(name), `Unexpected published file: ${name}`);
   for (const name of ['package.json', 'README.md', 'README.zh-CN.md', 'LICENSE', 'NOTICE', 'CHANGELOG.md', 'bin/codex-ringside.cjs', 'native/bridge.swift', 'src/install.cjs', 'src/update.cjs', 'src/agent.cjs', 'src/card.js', 'src/background.js', 'src/startup/watch.cjs']) assert.ok(names.has(name), `Missing: ${name}`);
   for (const name of ['src/task-source.js', 'src/task-tabs.js', 'src/presets/default-background.json', 'src/presets/wallpaper.png']) assert.ok(names.has(name), `Missing: ${name}`);
+  for (const name of ['src/usage.cjs', 'src/usage-log.cjs', 'src/usage-prices.cjs', 'src/usage-view.js']) assert.ok(names.has(name), `Missing: ${name}`);
   execFileSync('tar', ['-xzf', path.join(temp, pack.filename), '-C', temp]);
   const unpacked = path.join(temp, 'package');
   const pkg = JSON.parse(fs.readFileSync(path.join(unpacked, 'package.json'), 'utf8'));

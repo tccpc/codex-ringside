@@ -117,15 +117,19 @@ function mergeResponse(current, patch) {
   return merged;
 }
 
+function usageWindows(response) {
+  const snapshot = pickCodexSnapshot(response);
+  return [snapshot?.primary, snapshot?.secondary]
+    .filter(validWindow)
+    .sort((a, b) => (a.windowDurationMins ?? 0) - (b.windowDurationMins ?? 0))
+    .map(window => ({ window, ...windowLabels(window.windowDurationMins) }));
+}
+
 function formatUsage(response) {
   const snapshot = pickCodexSnapshot(response);
-  const windows = [snapshot?.primary, snapshot?.secondary]
-    .filter(validWindow)
-    .sort((a, b) => (a.windowDurationMins ?? 0) - (b.windowDurationMins ?? 0));
-  const rings = windows.map(window => {
-    const labels = windowLabels(window.windowDurationMins);
+  const rings = usageWindows(response).map(({ window, short, long }) => {
     const percent = remainingPercent(window.usedPercent);
-    return { label: labels.short, name: labels.long, percent, tone: tone(percent), resetsAt: formatResetTime(window.resetsAt) };
+    return { label: short, name: long, percent, tone: tone(percent), resetsAt: formatResetTime(window.resetsAt) };
   });
   const credits = formatCredits(snapshot?.credits);
   return {
@@ -171,4 +175,4 @@ function unavailable(value, message = '暂时无法读取 Codex 剩余额度，�
   };
 }
 
-module.exports = { formatResetTime, formatUsage, mergeResponse, pickCodexSnapshot, remainingPercent, tone, unavailable };
+module.exports = { formatResetTime, formatUsage, mergeResponse, pickCodexSnapshot, remainingPercent, tone, unavailable, usageWindows };

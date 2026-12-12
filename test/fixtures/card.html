@@ -47,6 +47,7 @@
   </main>
 </div>
 <div id="native-menu" role="menu" hidden><button role="menuitem" id="manage-usage">管理用量</button></div>
+<script src="../../src/usage-view.js"></script>
 <script src="../../src/card.js"></script>
 <script src="../../src/background.js"></script>
 <script>
@@ -72,7 +73,7 @@
   document.addEventListener('pointerdown', event => {
     if (!event.target.closest('#native-usage, #native-menu')) closeMenu();
   });
-  installCodexRingsideCard();
+  installCodexRingsideCard(createRingsideUsageView);
   installCodexRingsideBackground();
   const week = { label: '周', name: '每周额度', resetsAt: '11/5 07:54' };
   const five = { label: '5小时', name: '5 小时额度', resetsAt: '10/31 18:20' };

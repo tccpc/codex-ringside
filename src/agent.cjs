@@ -6,6 +6,7 @@ const { BackgroundStore, createPanelReceiver, readScreens } = require('./backgro
 const { CDP_PORT, RendererInjector } = require('./cdp.cjs');
 const { formatUsage, unavailable } = require('./limits.cjs');
 const { authFile, resolveCodexBin } = require('./resolve.cjs');
+const { createUsageReader } = require('./usage.cjs');
 const { version } = require('../package.json');
 
 const SCAN_MS = 5000;
@@ -56,6 +57,7 @@ async function runAgent({ appPath, root, signal }) {
   const dropClient = () => {
     const old = client;
     client = null;
+    injector.onReadUsage = null;
     old?.stop();
   };
   const showUnavailable = () => injector.update(unavailable(injector.currentValue)).catch(() => {});
@@ -89,13 +91,26 @@ async function runAgent({ appPath, root, signal }) {
 
   function createClient() {
     const current = new AppServerClient({ command: resolveCodexBin(appPath), version });
+    let readDetails;
+    let accountId;
+    injector.onReadUsage = async (stamp, reply) => {
+      const value = injector.currentValue;
+      if (!readDetails || !current.rateLimits || value.stale || stamp !== String(value.updatedAt)) return;
+      const report = await readDetails(current.rateLimits, value.updatedAt).catch(() => null);
+      if (client === current && value === injector.currentValue && seenAuth === authStamp()) await reply(report);
+    };
     current.on('rate-limits', data => {
       if (client !== current) return;
+      if (!readDetails || data?.accountId !== accountId) {
+        if (readDetails) showUnavailable();
+        accountId = data?.accountId;
+        readDetails = createUsageReader(path.dirname(authFile()));
+      }
       injector.update({ ...formatUsage(data), updatedAt: Date.now(), stale: false }).catch(() => {});
     });
     current.on('server-exit', () => {
       if (client !== current) return;
-      client = null;
+      dropClient();
       nextRead = Date.now() + 10000;
       showUnavailable();
     });

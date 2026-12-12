@@ -55,6 +55,21 @@ test('recent rows prefer thread membership, then a unique project path, never a 
   assert.equal(projects[0].tasks[0].state, 'running');
 });
 
+test('a hidden copy cannot keep a completed thread running in either DOM order', () => {
+  for (const marker of ['[inert]', '[hidden]', '[aria-hidden="true"]', '[data-app-action-sidebar-section-collapsed="true"]']) {
+    const stale = recent('local:1', 'working');
+    stale.closest = selector => selector.includes(marker) ? {} : null;
+    for (const indicator of ['unread', 'idle', null]) {
+      const current = recent('local:1', indicator);
+      for (const rows of [[current, stale], [stale, current]]) {
+        const tasks = read(sidebar([], rows)).flatMap(group => group.tasks);
+        assert.deepEqual(tasks.map(t => t.state), indicator === 'unread' ? ['review'] : [], marker);
+      }
+    }
+    assert.equal(read(sidebar([], [stale]))[0].tasks[0].state, 'running');
+  }
+});
+
 test('a stale project fiber is ignored and replaced rows are resolved by id on click', () => {
   const rows = [recent('local:1', 'working')];
   const document = sidebar([project('A', { projectId: 'old', threadKeys: ['local:1'] })], rows);

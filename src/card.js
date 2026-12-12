@@ -1,6 +1,6 @@
-// Runs inside the Codex renderer. Must stay self-contained: cdp.cjs injects this file as text.
-function installCodexRingsideCard() {
-  const VERSION = 18;
+// Runs inside the Codex renderer. cdp.cjs supplies the optional usage view.
+function installCodexRingsideCard(createUsageView) {
+  const VERSION = 21;
   const KEY = '__codexRingsideCard';
   const STALE_AFTER_MS = 150000;
   const TICKS = 30;
@@ -32,6 +32,12 @@ function installCodexRingsideCard() {
   style.id = 'codex-ringside-style';
   const dark = `
     --ringside-track: #ffffff26; --ringside-text: #f2f4f2; --ringside-label: #b4b9b5;
+  `;
+  const darkTooltip = `
+    --rs-surface: #1c2026; --rs-ink: #f1f4f8; --rs-muted: #a0acbb; --rs-edge: #d8e5fc1c;
+    --rs-accent: #5ce2bf; --rs-violet: #bca3ff; --rs-amber: #ffbc69; --rs-red: #ff8380;
+    --rs-well: #13171c; --rs-selected: #30383f; --rs-over: #e3edff0a;
+    --rs-tint: 9%; --rs-glow: 10%; color-scheme: dark;
   `;
   style.textContent = `
     #codex-ringside-card {
@@ -71,53 +77,111 @@ function installCodexRingsideCard() {
     #codex-ringside-card .ringside-number { font-size: 8px; line-height: 9px; font-weight: 600; letter-spacing: -.3px; white-space: nowrap; }
     #codex-ringside-card .ringside-label { font-size: 6.5px; line-height: 8px; color: var(--ringside-label); white-space: nowrap; }
     #codex-ringside-tooltip {
-      box-sizing: border-box; position: fixed; z-index: 2147483000; min-width: 204px; max-width: min(320px, calc(100vw - 16px));
-      padding: 12px 14px; border: 1px solid color-mix(in srgb, currentColor 12%, transparent); border-radius: 12px;
-      background: var(--color-surface-elevated-secondary, #f8f8f7); color: var(--color-text-primary, #303630);
-      box-shadow: 0 6px 22px #00000024; -webkit-app-region: no-drag;
-      max-height: calc(100vh - 16px); overflow: auto;
-      font: 12px/1.45 -apple-system, BlinkMacSystemFont, sans-serif;
+      --rs-surface: #fcfdfd; --rs-ink: #1c2934; --rs-muted: #657380; --rs-edge: #23384c1a;
+      --rs-accent: #007660; --rs-violet: #6748ae; --rs-amber: #ac5d08; --rs-red: #c63932;
+      --rs-well: #eef2f4; --rs-selected: #ffffff; --rs-over: #2840600d;
+      --rs-tint: 6%; --rs-glow: 8%; color-scheme: light;
+      box-sizing: border-box; position: fixed; z-index: 2147483000;
+      width: 396px; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px);
+      overflow: auto; overscroll-behavior: contain; scrollbar-width: thin;
+      padding: 15px 16px 13px; border: 1px solid var(--rs-edge); border-radius: 17px;
+      background:
+        radial-gradient(ellipse 230px 136px at 0 0, color-mix(in srgb, var(--rs-accent) var(--rs-glow), transparent), transparent),
+        radial-gradient(ellipse 175px 128px at 100% 0, color-mix(in srgb, var(--rs-violet) var(--rs-glow), transparent), transparent),
+        var(--rs-surface);
+      color: var(--rs-ink); box-shadow: 0 14px 48px #09131f26, 0 2px 8px #09131f14, inset 0 1px #ffffff0a;
+      -webkit-app-region: no-drag; font: 12px/1.45 -apple-system, BlinkMacSystemFont, sans-serif;
+      font-variant-numeric: tabular-nums; letter-spacing: normal; text-align: left;
     }
-    html.dark #codex-ringside-tooltip, html[data-theme="dark"] #codex-ringside-tooltip {
-      background: var(--color-surface-elevated-secondary, #2c2e2c); color: var(--color-text-primary, #edf0ed);
-    }
+    html.dark #codex-ringside-tooltip, html[data-theme="dark"] #codex-ringside-tooltip { ${darkTooltip} }
     @media (prefers-color-scheme: dark) {
-      html:not(.light):not([data-theme="light"]) #codex-ringside-tooltip {
-        background: var(--color-surface-elevated-secondary, #2c2e2c); color: var(--color-text-primary, #edf0ed);
+      html:not(.light):not([data-theme="light"]) #codex-ringside-tooltip { ${darkTooltip} }
+    }
+    #codex-ringside-tooltip .ringside-header {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    }
+    #codex-ringside-tooltip .ringside-title {
+      display: flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 650;
+      line-height: 20px; white-space: nowrap;
+    }
+    #codex-ringside-tooltip .ringside-details .ringside-title { font-size: 14px; }
+    #codex-ringside-tooltip .ringside-icon { display: block; flex: none; }
+    #codex-ringside-tooltip .ringside-title .ringside-icon { color: var(--rs-accent); }
+    #codex-ringside-tooltip .ringside-badge {
+      display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px;
+      border: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+      background: color-mix(in srgb, currentColor 9%, transparent); color: var(--rs-violet);
+      font-size: 11px; font-weight: 600; border-radius: 20px;
+    }
+    #codex-ringside-tooltip .ringside-sections {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(min(155px, 100%), 1fr));
+      gap: 12px; align-items: center; margin-top: 13px;
+    }
+    #codex-ringside-tooltip .ringside-section {
+      --gauge: var(--rs-accent); display: flex; align-items: center; gap: 10px;
+    }
+    #codex-ringside-tooltip .ringside-section[data-tone="warning"] { --gauge: var(--rs-amber); }
+    #codex-ringside-tooltip .ringside-section[data-tone="danger"] { --gauge: var(--rs-red); }
+    #codex-ringside-tooltip .ringside-section[data-tone="muted"] { --gauge: var(--rs-muted); }
+    #codex-ringside-tooltip .ringside-dial {
+      flex: none; display: grid; place-items: center; width: 60px; height: 60px;
+      background: radial-gradient(circle, color-mix(in srgb, var(--gauge) 8%, transparent), transparent 72%);
+    }
+    #codex-ringside-tooltip .ringside-quota-gauge, #codex-ringside-tooltip .ringside-section-percent { grid-area: 1 / 1; }
+    #codex-ringside-tooltip .ringside-quota-gauge { width: 100%; height: 100%; color: var(--gauge); }
+    #codex-ringside-tooltip .ringside-section-percent {
+      color: var(--gauge); font-size: 16px; font-weight: 680; letter-spacing: -.04em;
+    }
+    #codex-ringside-tooltip .ringside-quota-label { font-size: 12.5px; font-weight: 600; margin-bottom: 4px; }
+    #codex-ringside-tooltip .ringside-dim { color: var(--rs-muted); font-size: 11px; }
+    #codex-ringside-tooltip .ringside-message { margin-top: 10px; }
+    #codex-ringside-tooltip .ringside-footer { margin-top: 13px; padding-top: 12px; border-top: 1px solid var(--rs-edge); }
+    #codex-ringside-tooltip .ringside-meta {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      flex-wrap: wrap; grid-column: 1 / -1;
+    }
+    #codex-ringside-tooltip .ringside-row { display: flex; align-items: center; justify-content: space-between; gap: 9px; }
+    #codex-ringside-tooltip .ringside-row:only-child { flex: 1; }
+    #codex-ringside-tooltip .ringside-row[data-label]::before {
+      content: attr(data-label); color: var(--rs-muted); font-size: 11px;
+    }
+    #codex-ringside-tooltip .ringside-credit-balance { font-size: 14px; line-height: 18px; font-weight: 650; }
+    #codex-ringside-tooltip .ringside-meta-value { font-size: 12px; line-height: 16px; font-weight: 500; }
+    #codex-ringside-tooltip .ringside-sr { font-size: 0; opacity: 0; }
+    @media (min-width: 386px) {
+      #codex-ringside-tooltip .ringside-section:first-child + .ringside-meta {
+        grid-column: auto; flex-direction: column; align-items: stretch; gap: 7px;
+        border-left: 1px solid var(--rs-edge); padding: 2px 0 2px 21px;
       }
     }
-    #codex-ringside-tooltip .ringside-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-    #codex-ringside-tooltip .ringside-title { font-weight: 600; font-size: 12.5px; }
-    #codex-ringside-tooltip .ringside-badge {
-      padding: 1px 7px; border-radius: 999px; font-size: 10.5px; line-height: 16px; font-weight: 500;
-      background: color-mix(in srgb, currentColor 9%, transparent); color: color-mix(in srgb, currentColor 80%, transparent); white-space: nowrap;
+    @media (max-width: 385px) {
+      #codex-ringside-tooltip { padding: 12px; }
+      #codex-ringside-tooltip .ringside-sections { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+      #codex-ringside-tooltip .ringside-section:only-child, #codex-ringside-tooltip .ringside-section:first-child:has(+ .ringside-meta) { grid-column: 1 / -1; }
+      #codex-ringside-tooltip .ringside-section { gap: 6px; }
+      #codex-ringside-tooltip .ringside-dial { width: 48px; height: 48px; }
+      #codex-ringside-tooltip .ringside-section-percent { font-size: 13px; }
+      #codex-ringside-tooltip .ringside-section .ringside-dim { font-size: 10px; }
     }
-    #codex-ringside-tooltip .ringside-sections { display: flex; flex-wrap: wrap; gap: 10px 20px; margin-top: 10px; }
-    #codex-ringside-tooltip .ringside-section { flex: 1 1 auto; min-width: 72px; }
-    #codex-ringside-tooltip .ringside-section-percent {
-      margin: 2px 0; font-size: 24px; line-height: 28px; font-weight: 700; letter-spacing: -.02em; font-variant-numeric: tabular-nums;
+    @media (max-width: 350px) {
+      #codex-ringside-tooltip .ringside-sections:has(.ringside-section + .ringside-section) .ringside-section {
+        flex-direction: column; text-align: center;
+      }
+      #codex-ringside-tooltip .ringside-quota-label { margin-bottom: 1px; }
     }
-    #codex-ringside-tooltip .ringside-dim { opacity: .68; font-size: 11px; }
-    #codex-ringside-tooltip .ringside-message { margin-top: 8px; }
-    #codex-ringside-tooltip .ringside-footer { margin-top: 10px; padding-top: 9px; border-top: 1px solid color-mix(in srgb, currentColor 10%, transparent); }
-    #codex-ringside-tooltip .ringside-meta { display: flex; flex-direction: column; gap: 6px; }
-    #codex-ringside-tooltip .ringside-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
-    #codex-ringside-tooltip .ringside-row[data-label]::before { content: attr(data-label); opacity: .68; font-size: 11px; }
-    #codex-ringside-tooltip .ringside-credit-balance { font-size: 14px; line-height: 18px; font-weight: 600; font-variant-numeric: tabular-nums; }
-    #codex-ringside-tooltip .ringside-meta-value { font-size: 12px; line-height: 16px; font-weight: 500; opacity: .9; font-variant-numeric: tabular-nums; }
-    #codex-ringside-tooltip .ringside-sr { font-size: 0; opacity: 0; }
-    #codex-ringside-tooltip .ringside-actions { display: flex; gap: 6px; }
+    #codex-ringside-tooltip .ringside-actions { display: flex; gap: 8px; }
     #codex-ringside-tooltip button {
-      flex: 1; padding: 5px 10px; border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 6px;
+      flex: 1; padding: 7px 10px; border: 1px solid var(--rs-edge); border-radius: 8px;
       font: 500 11.5px/1.35 -apple-system, BlinkMacSystemFont, sans-serif; text-align: center; white-space: nowrap;
-      color: inherit; background: color-mix(in srgb, currentColor 4%, transparent); cursor: pointer;
-      transition: background-color 120ms ease, border-color 120ms ease;
+      color: inherit; background: var(--rs-over); cursor: pointer;
+      transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
     }
-    #codex-ringside-tooltip button:hover, #codex-ringside-tooltip button:focus-visible {
-      background: color-mix(in srgb, currentColor 11%, transparent);
-      border-color: color-mix(in srgb, currentColor 22%, transparent);
+    #codex-ringside-tooltip .ringside-actions button { display: flex; align-items: center; justify-content: center; gap: 7px; }
+    #codex-ringside-tooltip .ringside-actions button:hover {
+      color: var(--rs-accent); background: color-mix(in srgb, var(--rs-accent) 10%, transparent);
+      border-color: color-mix(in srgb, var(--rs-accent) 30%, transparent);
     }
-    #codex-ringside-tooltip button:focus-visible { outline: 1px solid currentColor; outline-offset: 1px; }
+    #codex-ringside-tooltip button:focus-visible { outline: 2px solid var(--rs-accent); outline-offset: -2px; }
   `;
 
   let value = { rings: [], message: '正在读取 Codex 剩余额度', note: null, stale: false, updatedAt: null };
@@ -143,19 +207,42 @@ function installCodexRingsideCard() {
     return rect.width > 0 && rect.height > 0 && getComputedStyle(node).visibility !== 'hidden';
   };
   const percentText = percent => (Number.isFinite(percent) ? `${percent}%` : '—');
+  const paths = {
+    rings: 'M20.7 7a10 10 0 1 1-5.1-4.3 M17 10a5.4 5.4 0 1 1-6.4-3.2 M12 12l8-9',
+    spark: 'M10 2l2.5 7.5L20 12l-7.5 2.5L10 22l-2.5-7.5L1 12l6.5-2.5z M19 2v5m-2.5-2.5h5',
+    image: 'M5 3h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2V5q0-2 2-2Z M3 17l5-5 4 4 4-6 5 6 M9 8a1 1 0 1 1-2 0 1 1 0 1 1 2 0',
+    menu: 'M4 6h16M4 12h16M4 18h10',
+    pulse: 'M2 12h5l3-9 4 18 3-9h5',
+    tokens: 'M12 2 2 7l10 5 10-5zM2 12l10 5 10-5M2 17l10 5 10-5',
+    dollar: 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M15 8.5c-1-1.6-6-1.5-6 1 0 3 6 1.7 6 5 0 2.5-5 2.6-6 1M12 6v12',
+    search: 'M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0M16 16l5 5',
+    info: 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 11v5M12 7.5v.2'
+  };
+  function icon(name, size = 14) {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('class', 'ringside-icon');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('width', size);
+    svg.setAttribute('height', size);
+    svg.setAttribute('aria-hidden', 'true');
+    svg.innerHTML = `<path d="${paths[name]}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>`;
+    return svg;
+  }
   const details = element('ringside-details');
   const actions = element('ringside-actions ringside-footer');
   const settingsButton = document.createElement('button');
   settingsButton.type = 'button';
-  settingsButton.textContent = '背景设置';
+  settingsButton.append(icon('image'), '背景设置');
   settingsButton.addEventListener('click', togglePanel);
   const usageButton = document.createElement('button');
   usageButton.type = 'button';
-  usageButton.textContent = '用量菜单';
+  usageButton.append(icon('menu'), '用量菜单');
   usageButton.setAttribute('aria-haspopup', 'menu');
   usageButton.addEventListener('click', openUsageMenu);
   actions.append(settingsButton, usageButton);
+  const usage = createUsageView?.(element, style, () => { if (!tooltip.hidden) positionTooltip(); }, icon);
   tooltip.append(details, actions);
+  if (usage) actions.before(usage.root);
 
   function renderActions() {
     settingsButton.hidden = !window.__codexRingsideBackground?.togglePanel;
@@ -203,17 +290,34 @@ function installCodexRingsideCard() {
     const sections = element('ringside-sections');
     for (const ring of value.rings ?? []) {
       const section = element('ringside-section');
-      section.append(element('ringside-dim', ring.name ?? ring.label), element('ringside-section-percent', percentText(ring.percent)));
-      if (ring.resetsAt) section.append(element('ringside-dim', `${ring.resetsAt} 重置`));
+      section.dataset.tone = ring.tone;
+      const dial = element('ringside-dial');
+      const percent = Number.isFinite(ring.percent) ? Math.max(0, Math.min(100, ring.percent)) : 0;
+      dial.innerHTML = `<svg class="ringside-quota-gauge" viewBox="0 0 64 64" aria-hidden="true">
+        <g fill="none" stroke-width="5" transform="rotate(-90 32 32)">
+          <circle cx="32" cy="32" r="28" stroke="var(--rs-edge)"/>
+          <circle cx="32" cy="32" r="28" pathLength="100" stroke="currentColor" stroke-linecap="round"
+            stroke-dasharray="${percent} 100" opacity="${percent > 0 ? 1 : 0}"/>
+        </g></svg>`;
+      dial.append(element('ringside-section-percent', percentText(ring.percent)));
+      const description = element('');
+      description.append(element('ringside-quota-label', ring.name ?? ring.label));
+      if (ring.resetsAt) description.append(element('ringside-dim', `${ring.resetsAt} 重置`));
+      section.append(dial, description);
       sections.append(section);
     }
     const header = element('ringside-header');
-    header.append(element('ringside-title', 'Codex 剩余额度'));
-    if (value.plan) header.append(element('ringside-badge', `${value.plan} 套餐`));
+    const title = element('ringside-title');
+    title.append(icon('rings', 18), 'Codex 剩余额度');
+    header.append(title);
+    if (value.plan) {
+      const badge = element('ringside-badge');
+      badge.append(icon('spark', 12), `${value.plan} 套餐`);
+      header.append(badge);
+    }
     const lines = [header];
-    if (sections.childElementCount) lines.push(sections);
     if (value.credits || value.note) {
-      const meta = element('ringside-meta ringside-footer');
+      const meta = element('ringside-meta');
       if (value.credits) {
         const credits = element('ringside-row');
         credits.append(element('ringside-dim', '额度余额'), element('ringside-credit-balance', value.credits.label));
@@ -232,8 +336,9 @@ function installCodexRingsideCard() {
           meta.append(element('ringside-dim', value.note));
         }
       }
-      lines.push(meta);
+      sections.append(meta);
     }
+    if (sections.childElementCount) lines.push(sections);
     if (value.message) lines.push(element('ringside-dim ringside-message', value.message));
     details.replaceChildren(...lines);
     renderActions();
@@ -255,7 +360,11 @@ function installCodexRingsideCard() {
       card.replaceChildren(...rings.map(buildMeter));
     }
     renderTooltip();
-    if (!tooltip.hidden) positionTooltip();
+    if (value.stale) usage?.reset();
+    if (!tooltip.hidden) {
+      usage?.request(value);
+      positionTooltip();
+    }
   }
 
   // A dead agent must not leave a healthy-looking number on screen.
@@ -317,6 +426,7 @@ function installCodexRingsideCard() {
     if (disposed || suppressFocusTooltip || document.hidden || !visible(card) || panelOpen()
       || nativeTrigger?.getAttribute('aria-expanded') === 'true') return;
     renderActions();
+    usage?.request(value);
     tooltip.hidden = false;
     positionTooltip();
   }
@@ -330,7 +440,7 @@ function installCodexRingsideCard() {
     clearTimeout(hoverTimer);
     clearTimeout(hideTimer);
     hideTimer = setTimeout(() => {
-      if (!tooltip.contains(document.activeElement)) hideTooltip();
+      if (!tooltip.contains(document.activeElement) || !document.activeElement.matches(':focus-visible')) hideTooltip();
     }, 180);
   }
 
@@ -346,6 +456,7 @@ function installCodexRingsideCard() {
 
   const suppressNativeTooltip = event => event.stopPropagation();
   const onBlur = event => {
+    if (!event.relatedTarget && tooltip.matches(':hover')) return;
     if (!tooltip.contains(event.relatedTarget) && !eventTarget?.contains(event.relatedTarget)) hideTooltip();
   };
   const interceptBackground = event => {
@@ -370,6 +481,14 @@ function installCodexRingsideCard() {
     togglePanel();
   };
   const onKeyDown = event => {
+    if (event.key === 'Tab' && !event.shiftKey && !tooltip.hidden) {
+      const first = [...tooltip.querySelectorAll('button')].find(visible);
+      if (first) {
+        event.preventDefault();
+        first.focus();
+      }
+      return;
+    }
     if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) return onContextMenu(event);
     if (!['Enter', ' ', 'ArrowDown'].includes(event.key)) return;
     if (event.key === 'ArrowDown') {
@@ -482,10 +601,14 @@ function installCodexRingsideCard() {
     version: VERSION,
     place,
     update(next) {
+      if (tooltip.hidden && next.updatedAt !== value.updatedAt) usage?.reset();
       value = { ...value, ...next };
       expire();
       render();
       place();
+    },
+    showUsage(stamp, report) {
+      if (!value.stale && stamp === String(value.updatedAt)) usage?.receive(stamp, report);
     },
     status() {
       return {

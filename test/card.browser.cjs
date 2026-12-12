@@ -221,6 +221,202 @@ test('tooltip fits a small viewport in both themes and Escape returns keyboard f
   }
 });
 
+async function mockUsage(count, prepare) {
+  const { usageFixture } = require('./fixtures/usage.cjs');
+  const report = usageFixture(count);
+  prepare?.(report);
+  await page.evaluate(data => {
+    window.usageRequests = [];
+    window.__codexRingsideReadUsage = stamp => {
+      window.usageRequests.push(stamp);
+      window.__codexRingsideCard.showUsage(stamp, data);
+    };
+  }, report);
+  return report.periods;
+}
+
+test('quota gauges follow the active windows in light and dark themes and disappear for credits only', async () => {
+  await mockUsage();
+  await hover();
+  const tip = page.locator('#codex-ringside-tooltip');
+  for (const [state, dark, tones] of [['single', false, ['warning']], ['low', true, ['danger', 'normal']], ['credits', true, []]]) {
+    await page.evaluate(({ state, dark }) => {
+      document.documentElement.classList.toggle('dark', dark);
+      window.setState(state);
+    }, { state, dark });
+    assert.deepEqual(await tip.locator('.ringside-section').evaluateAll(nodes => nodes.map(node => node.dataset.tone)), tones);
+    assert.equal(await tip.locator('.ringside-section .ringside-quota-gauge[aria-hidden="true"]:visible').count(), tones.length);
+  }
+});
+
+test('breakdown bars compare cache hits to input and reasoning to output, including an empty day', async () => {
+  const [week] = await mockUsage();
+  await hover();
+  const tip = page.locator('#codex-ringside-tooltip');
+  const ratios = () => tip.locator('.ringside-summary .ringside-breakdown-track').evaluateAll(nodes =>
+    nodes.map(node => parseFloat(getComputedStyle(node).getPropertyValue('--ratio'))));
+  const today = week.days[0];
+  assert.equal(await tip.locator('.ringside-trend i').count(), 24);
+  assert.match(await tip.locator('.ringside-trend i').first().getAttribute('title'), /至 .*Tokens/);
+  const [cached, reasoning] = await ratios();
+  assert.ok(Math.abs(cached - 100 * today.cached / today.input) < 0.1);
+  assert.ok(Math.abs(reasoning - 100 * today.reasoning / today.output) < 0.1);
+  await tip.getByRole('button', { name: '每日' }).click();
+  await tip.locator('.ringside-usage-list').getByRole('button').nth(week.days.findIndex(day => day.tokens === 0)).click();
+  assert.deepEqual(await ratios(), [0, 0]);
+  assert.equal(await tip.locator('.ringside-trend i').count(), 0);
+});
+
+test('a narrow popover fits large token counts, dollar estimates and long task names without horizontal scroll', async () => {
+  await page.setViewportSize({ width: 320, height: 480 });
+  await mockUsage(20, report => {
+    const today = report.periods[0].days[0];
+    Object.assign(today, { tokens: 1250000000, input: 1246000000, cached: 1210000000,
+      output: 4000000, reasoning: 640000, usd: 1234.56 });
+    Object.assign(today.tasks[0], { label: '跨项目统计明细'.repeat(12), tokens: 99999000, usd: 1024.25 });
+  });
+  await hover();
+  const tip = page.locator('#codex-ringside-tooltip');
+  assert.ok(await tip.getByRole('searchbox').isVisible());
+  for (const area of [tip, tip.locator('.ringside-summary'), tip.locator('.ringside-usage-list')]) {
+    assert.ok(await area.evaluate(node => node.clientWidth > 0 && node.scrollWidth <= node.clientWidth));
+  }
+});
+
+test('hover loads local usage on demand, switching models, quota cycles, and individual days', async () => {
+  const [week, five, cycle] = await mockUsage();
+  const tip = page.locator('#codex-ringside-tooltip');
+  const summary = tip.locator('.ringside-summary');
+  const list = tip.locator('.ringside-usage-list');
+  const click = name => tip.getByRole('button', { name, exact: true }).click({ timeout: 2000 });
+  const tokens = async row => assert.equal(await summary.locator('.ringside-amount').first().getAttribute('title'),
+    `${row.tokens.toLocaleString('en-US')} Tokens`);
+  assert.deepEqual(await page.evaluate(() => window.usageRequests), []);
+  await hover();
+  await tokens(week.days[0]);
+  assert.match(await summary.innerText(), /其中缓存/);
+  assert.match(await summary.innerText(), /其中推理/);
+  assert.match(await tip.innerText(), /\$2\.31\*/);
+  assert.match(await tip.innerText(), /未计价/);
+  assert.match(await list.innerText(), /优化侧栏项目分组/);
+  assert.ok(!JSON.stringify(await status()).includes('优化侧栏'));
+  await click('模型');
+  assert.match(await list.innerText(), /gpt-6.3-astra/);
+  assert.match(await list.innerText(), /unlisted\s+4\.64万\s+—/);
+  await click('5 小时额度');
+  await tokens(five);
+  await click('每周额度');
+  await tokens(cycle);
+  await click('今日');
+  await click('每日');
+  await tokens(week);
+  assert.equal(await list.getByRole('button').count(), 7);
+  await list.getByRole('button').nth(1).click();
+  await tokens(week.days[1]);
+  await click('模型');
+  assert.match(await list.innerText(), /gpt-5.4/);
+  await click('每日');
+  await list.getByRole('button').nth(2).click();
+  assert.match(await list.innerText(), /没有本机用量记录/);
+  assert.equal(await page.evaluate(() => window.usageRequests.length), 1);
+  await click('用量菜单');
+  assert.equal(await page.locator('#native-menu').isVisible(), true);
+});
+
+test('usage formats Chinese units with exact counts on hover and shows the agent’s calendar in another renderer zone', async () => {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setTimezoneOverride', { timezoneId: 'America/Los_Angeles' });
+  await mockUsage(5, report => {
+    report.timeZone = 'Asia/Shanghai';
+    const week = report.periods[2];
+    Object.assign(week, {
+      start: Date.parse('2026-01-01T22:30Z'), end: Date.parse('2026-01-08T22:30Z'),
+      tokens: 1234567890, input: 1230567890, output: 4000000, cached: 100000000, reasoning: 9900, unpriced: 10000
+    });
+    week.tasks[0].tokens = 123456789;
+    week.models[0].tokens = 4000500;
+    week.days[0].start = Date.parse('2026-01-02T16:00Z');
+    week.days[0].tokens = 10000;
+  });
+  await hover();
+  const tip = page.locator('#codex-ringside-tooltip');
+  const click = name => tip.getByRole('button', { name, exact: true }).click();
+  await click('每周额度');
+  assert.match(await tip.innerText(), /1\/2 06:30 至 1\/9 06:30/);
+  const total = tip.locator('.ringside-amount').first();
+  assert.equal(await total.innerText(), '12.35亿');
+  assert.equal(await total.getAttribute('title'), '1,234,567,890 Tokens');
+  assert.deepEqual(await tip.locator('.ringside-subtotal span').allTextContents(), ['12.31亿', '400万', '1亿', '9,900']);
+  assert.match(await tip.innerText(), /1万 Tokens 未计价/);
+  const row = tip.locator('.ringside-usage-list .ringside-usage-grid').first();
+  assert.match(await row.innerText(), /1\.23亿/);
+  await click('模型');
+  assert.match(await row.innerText(), /400\.05万/);
+  await click('每日');
+  assert.match(await row.innerText(), /1\/3 · 今日.*\s+1万/);
+});
+
+test('large task lists are searchable and scan replays retain focus and never expose stale details', async () => {
+  await mockUsage(80);
+  await hover();
+  const tip = page.locator('#codex-ringside-tooltip');
+  await tip.getByRole('button', { name: '近 7 天' }).click();
+  const input = tip.getByRole('searchbox');
+  await input.fill('模拟任务 79');
+  const list = tip.locator('.ringside-usage-list');
+  assert.equal(await list.locator('.ringside-item-label').count(), 1);
+  await page.evaluate(() => { installCodexRingsideCard(); window.setState('dual'); });
+  assert.equal(await input.inputValue(), '模拟任务 79');
+  assert.equal(await input.evaluate(node => document.activeElement === node), true);
+  assert.equal(await page.evaluate(() => window.usageRequests.length), 1);
+  await page.evaluate(() => window.__codexRingsideCard.update({ updatedAt: Date.now() + 1 }));
+  assert.equal(await page.evaluate(() => window.usageRequests.length), 2);
+  assert.equal(await input.inputValue(), '模拟任务 79');
+  await page.evaluate(() => {
+    window.setState('unavailable');
+    window.__codexRingsideReadUsage(window.usageRequests[0]);
+  });
+  assert.ok(!((await tip.textContent()).includes('模拟任务')));
+  assert.equal(await tip.locator('.ringside-usage').isVisible(), false);
+});
+
+test('a late or failed usage read cannot surface past task data or break the account actions', async () => {
+  await mockUsage();
+  await page.evaluate(() => {
+    window.finishUsage = window.__codexRingsideReadUsage;
+    window.__codexRingsideReadUsage = id => { window.pendingStamp = id; };
+  });
+  await hover();
+  const tip = page.locator('#codex-ringside-tooltip');
+  assert.match(await tip.innerText(), /正在读取本机用量/);
+  await page.evaluate(() => {
+    const old = window.pendingStamp;
+    window.__codexRingsideCard.update({ updatedAt: Date.now() + 1 });
+    window.finishUsage(old);
+    window.__codexRingsideCard.showUsage(window.pendingStamp, null);
+  });
+  assert.doesNotMatch(await tip.textContent(), /优化侧栏/);
+  assert.match(await tip.innerText(), /暂时无法读取本机用量/);
+  await tip.getByRole('button', { name: '背景设置' }).click();
+  assert.equal(await page.locator('#codex-ringside-panel').isVisible(), true);
+});
+
+test('keyboard users can reach usage filters and leave the popover on a narrow screen', async () => {
+  await mockUsage();
+  await page.setViewportSize({ width: 320, height: 320 });
+  await page.locator('#native-usage').focus();
+  await page.keyboard.press('Tab');
+  const tip = page.locator('#codex-ringside-tooltip');
+  assert.equal(await page.evaluate(() => document.activeElement.textContent), '今日');
+  assert.ok(await tip.evaluate(node => node.scrollWidth <= node.clientWidth && node.offsetHeight <= 304));
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Enter');
+  assert.equal(await tip.getByRole('button', { name: '近 7 天' }).getAttribute('aria-pressed'), 'true');
+  await page.keyboard.press('Escape');
+  assert.equal(await tip.isVisible(), false);
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'native-usage');
+});
+
 test('the macOS shell and opaque window layers stay behind custom backgrounds', async () => {
   const shell = page.locator('body > [data-app-shell-page-surface]');
   const backing = page.locator('[data-app-shell-surface-backing]');
@@ -370,6 +566,35 @@ test('task tabs group unique running and review rows across recents and collapse
   assert.equal(await page.locator('#ringside-task-tabs, #ringside-task-layout').count(), 0);
 });
 
+test('a stale working row in collapsed Recents does not outlive the project task', async () => {
+  await mountTasks();
+  const task = tabs().locator('.task').filter({ hasText: '修复登录流程' });
+  assert.equal(await task.getAttribute('data-state'), 'running');
+  await page.evaluate(() => {
+    const recent = document.querySelector('#recent');
+    recent.inert = true;
+    recent.setAttribute('data-app-action-sidebar-section-collapsed', 'true');
+    const project = document.querySelector('[data-app-action-sidebar-project-list-id="private-a"]');
+    project.inert = false;
+    const row = project.querySelector('[data-app-action-sidebar-thread-id="run"]');
+    row.dataset.appActionSidebarThreadActive = 'false';
+    row.dataset.sidebarIndicator = 'unread';
+  });
+  await tabs().getByRole('button', { name: /移动端 · 修复登录流程 · 待验收/ }).waitFor();
+  assert.equal(await task.getAttribute('aria-current'), null);
+  await task.click();
+  await task.waitFor({ state: 'detached' });
+  assert.deepEqual(await page.evaluate(() => window.visits), [['run', false]]);
+
+  // Folding the project must not resurrect the older Recents snapshot.
+  await page.evaluate(() => {
+    document.querySelector('[data-app-action-sidebar-project-list-id="private-a"]').inert = true;
+  });
+  await page.evaluate(buildBootstrapScript());
+  assert.equal(await task.count(), 0);
+  assert.equal(await tabs().locator('[data-state=review]').innerText(), '验收动效');
+});
+
 test('project pins, display modes and layout survive refresh and reset when the last task disappears', async () => {
   await mountTasks();
   const settings = tabs().getByRole('button', { name: '底部任务栏设置' });
@@ -405,16 +630,68 @@ test('project pins, display modes and layout survive refresh and reset when the 
   assert.equal((await tabStatus()).mode, 'off');
 });
 
-test('a narrow task strip scrolls and supports keyboard navigation without changing chats on focus', async () => {
+test('pinned and regular tabs show full titles when possible and shrink together on resize', async () => {
+  await page.setViewportSize({ width: 1280, height: 560 });
+  await mountTasks();
+  await page.evaluate(() => {
+    document.querySelector('[data-app-action-sidebar-project-id="private-a"]')
+      .setAttribute('data-app-action-sidebar-project-label', '移动端产品设计与跨平台应用开发项目组');
+    document.querySelector('#recent [data-thread-title]').textContent = '修复登录流程中切换账号后未能正确恢复之前打开的任务列表和草稿的问题';
+    window.__ringsideTaskTabs.place();
+  });
+  await tabs().locator('.project').first().click({ button: 'right' });
+  await tabs().getByRole('menuitem', { name: '固定到底栏' }).click();
+  const buttons = tabs().locator('.track button');
+  const widths = () => buttons.evaluateAll(items => items.map(item => item.offsetWidth));
+  const wide = await widths();
+  assert.ok((await tabs().locator('.pinned').boundingBox()).width > 1280 * .45);
+  assert.ok(await tabs().locator('.track span').evaluateAll(labels =>
+    labels.every(label => label.clientWidth === label.scrollWidth)));
+
+  await page.setViewportSize({ width: 350, height: 560 });
+  assert.ok((await widths()).every((width, i) => width > 0 && width < wide[i]));
+  assert.ok(await tabs().locator('.track').evaluateAll(tracks =>
+    tracks.every(track => track.scrollWidth === track.clientWidth)));
+  assert.equal(await tabs().getByRole('button', { name: /滚动/ }).count(), 0);
+  assert.equal((await tabs().getByRole('button', { name: '底部任务栏设置' }).boundingBox()).width, 26);
+
+  await page.setViewportSize({ width: 1280, height: 560 });
+  assert.deepEqual(await widths(), wide);
+});
+
+test('a narrow task strip supports keyboard navigation without changing chats on focus', async () => {
   await page.setViewportSize({ width: 350, height: 560 });
   await mountTasks();
-  await tabs().getByRole('button', { name: '向右滚动' }).click();
-  assert.ok(await tabs().locator('.regular .track').evaluate(el => el.scrollLeft > 0));
+  assert.equal(await tabs().getByRole('button', { name: /滚动/ }).count(), 0);
   await tabs().locator('.task').first().focus();
   await page.keyboard.press('End');
   assert.deepEqual(await page.evaluate(() => window.visits), []);
   await page.keyboard.press('Enter');
   assert.deepEqual(await page.evaluate(() => window.visits), [['approve', false]]);
+});
+
+test('additional tasks shrink existing tabs before scrolling is needed for the icons', async () => {
+  await mountTasks();
+  const first = tabs().locator('.task').first();
+  const wide = await first.boundingBox();
+  await page.evaluate(() => {
+    const row = document.querySelector('[data-app-action-sidebar-thread-id="ask"]');
+    for (let i = 0; i < 12; i++) {
+      const copy = row.cloneNode(true);
+      copy.setAttribute('data-app-action-sidebar-thread-id', 'ask-' + i);
+      row.after(copy);
+    }
+    window.__ringsideTaskTabs.place();
+  });
+  assert.equal(await tabs().locator('.task').count(), 16);
+  assert.ok((await first.boundingBox()).width < wide.width);
+  assert.equal(await tabs().getByRole('button', { name: /滚动/ }).count(), 0);
+  await tabs().locator('.project').first().click({ button: 'right' });
+  await tabs().getByRole('menuitem', { name: '固定到底栏' }).click();
+  await page.setViewportSize({ width: 350, height: 560 });
+  await tabs().getByRole('button', { name: '向右滚动' }).click();
+  assert.ok(await tabs().locator('.pinned .track').evaluate(el => el.clientWidth === el.scrollWidth));
+  assert.ok(await tabs().locator('.regular .track').evaluate(el => el.scrollLeft > 0));
   await page.setViewportSize({ width: 1300, height: 560 });
   await tabs().getByRole('button', { name: '向左滚动' }).waitFor({ state: 'hidden' });
 });

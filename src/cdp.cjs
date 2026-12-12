@@ -5,6 +5,7 @@ const path = require('node:path');
 const CDP_PORT = 39222;
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
 const PANEL_BINDING = '__codexRingsideSend';
+const USAGE_BINDING = '__codexRingsideReadUsage';
 
 // The endpoint can run code inside Codex, so never follow a target to anywhere but this machine.
 function assertLoopback(url, port = CDP_PORT) {
@@ -26,8 +27,9 @@ function isMainWindow(target) {
 }
 
 function buildBootstrapScript() {
-  const [card, background, source, tabs] = ['card.js', 'background.js', 'task-source.js', 'task-tabs.js'].map(name => fs.readFileSync(path.join(__dirname, name), 'utf8'));
-  return `(() => {\nwindow.__codexPlusCard?.destroy?.();\nwindow.__codexPlusBackground?.destroy?.();\n${card}\n${background}\ninstallCodexRingsideCard();\ninstallCodexRingsideBackground();\n${source}\n${tabs}\ninstallRingsideTaskTabs(readRingsideProjects, window.__codexRingsideBackground, 'codex');\n})()`;
+  const [usage, card, background, source, tabs] = ['usage-view.js', 'card.js', 'background.js', 'task-source.js', 'task-tabs.js']
+    .map(name => fs.readFileSync(path.join(__dirname, name), 'utf8'));
+  return `(() => {\nwindow.__codexPlusCard?.destroy?.();\nwindow.__codexPlusBackground?.destroy?.();\n${usage}\n${card}\n${background}\ninstallCodexRingsideCard(createRingsideUsageView);\ninstallCodexRingsideBackground();\n${source}\n${tabs}\ninstallRingsideTaskTabs(readRingsideProjects, window.__codexRingsideBackground, 'codex');\n})()`;
 }
 
 const updateExpression = value => `window.__codexRingsideCard?.update(${JSON.stringify(value)})`;
@@ -127,6 +129,7 @@ class RendererInjector {
     this.currentValue = null;
     this.background = null;
     this.onPanelMessage = null;
+    this.onReadUsage = null;
     this.scanning = false;
     this.stopped = false;
   }
@@ -135,9 +138,17 @@ class RendererInjector {
     const notify = message => session.evaluate(backgroundCall('notify', message));
     session.onBinding = ({ name, payload }) => {
       if (name === PANEL_BINDING) this.onPanelMessage?.(payload, notify);
+      if (name === USAGE_BINDING && this.onReadUsage) {
+        // Only the requesting window receives task names. The renderer can
+        // request the current snapshot, never a path, account or date range.
+        this.onReadUsage(payload, report => session.evaluate(
+          `window.__codexRingsideCard?.showUsage(${JSON.stringify(payload)}, ${JSON.stringify(report)})`
+        )).catch(() => {});
+      }
     };
     await session.connect();
     await session.request('Runtime.addBinding', { name: PANEL_BINDING });
+    await session.request('Runtime.addBinding', { name: USAGE_BINDING });
   }
 
   // Images travel once: a window that already has one only needs the new settings.

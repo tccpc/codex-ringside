@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.5.0 (2026-12-12)
+
+### 本机用量
+
+把鼠标移到侧栏的额度圆环上，就能看到今天哪些任务消耗了最多的 Token。想找出一周里的用量高峰，可以切到「近 7 天」→「每日」，点开某一天，再按任务或模型查看明细。
+
+- **查看用量趋势**。支持今日、近 7 天和当前额度周期。面板分别显示输入、输出、缓存命中和推理用量，悬停在数字上可看精确值。
+- **查找任务**。任务超过 8 项时，可以搜索任务名称或无标题任务的短编号。
+- **理解费用估算**。美元金额按内置 API 标准文本单价估算，实际扣费可能不同。星号表示仅部分 Token 有可用单价。
+- **底栏改进**。固定和普通标签会随窗口宽度一起调整。修复了折叠「最近使用」后，已完成任务仍显示运行中的问题。
+
+统计只覆盖这台 Mac 上的会话记录，结果仅缓存在内存中，不上传。记录不完整或无法区分账号时，面板会提示。
+
+<img src="https://raw.githubusercontent.com/tccpc/codex-ringside/v0.5.0/docs/images/local-usage.png" width="396" alt="本机用量面板（模拟数据） · Local usage with sample data">
+
+### Local usage by task and model
+
+Hover over the sidebar rings to see which tasks used the most tokens today. To investigate a spike, select the last seven days, open the daily view and pick a date. You can also inspect a current allowance window.
+
+- See token and cost trends, cache hits as a share of input, and reasoning as a share of output. Hover over a count for the exact value.
+- Search lists of more than eight tasks by name or by the short ID shown for unnamed tasks.
+- USD estimates use bundled standard API text rates. Actual charges can differ. An asterisk marks a subtotal that excludes unpriced tokens.
+- Pinned and regular tabs now resize together. A stale copy in collapsed Recents no longer keeps a finished task marked as running.
+
+Reports cover sessions on this Mac, stay in memory and are never uploaded. The panel flags incomplete records and data without account IDs.
+
 ## 0.4.0 (2026-12-11)
 
 - Switch between local tasks from a bottom bar grouped by project. The bar shows running, unread, approval and input states for tasks loaded in the Codex sidebar. Click a project name to start a new chat.

@@ -2,7 +2,7 @@
 
 English · [简体中文](README.zh-CN.md)
 
-Project-based task tabs, usage rings and customizable backgrounds for Codex on macOS.
+Track local token usage by task and model, switch between project tabs and customize your Codex background on macOS.
 
 Rings replace the native sidebar usage icon in place. Hover for your plan, remaining allowance, credit balance, reset times and reset cards; click to open the original background settings and configure a wallpaper, image or glass background. Image controls include cropping, positioning, zoom, blur and color adjustments. The hover details' usage-menu button preserves the native menu and its management actions.
 
@@ -11,6 +11,20 @@ Credit balances are grouped and rounded to whole credits, including zero; unlimi
 **Unofficial community add-on. Not affiliated with or endorsed by OpenAI.** Parts are adapted from [Codex Usage Card](https://github.com/Lorie7813/codex-usage-card); see [NOTICE](NOTICE).
 
 ![Usage ring and background settings](https://raw.githubusercontent.com/tccpc/codex-ringside/main/docs/images/background-settings.png)
+
+## Local usage
+
+Hover over the ring to see **本机用量**. Choose today, the last seven local calendar days including today, or a current allowance window. Each window starts one server-reported duration before its reset time. Daily totals and reset times use the same system time zone.
+
+- Switch between **任务** (tasks), **模型** (models) and **每日** (days). Select a date to inspect its tasks and models. Lists of more than eight tasks support search by title or the short ID shown for unnamed tasks.
+- The charts show token and cost trends. The bars show the share of input served from cache and the share of output used for reasoning.
+- Token counts use 万 (10,000) and 亿 (100,000,000) with up to two decimal places. Hover over a count for its exact value.
+- Total tokens equal input plus output. Input includes cache hits and output includes reasoning. Ringside merges continued logs for the same task and counts duplicate archive records once. Subagents count toward the parent task when they share a session ID.
+- Ringside estimates USD per request using bundled [OpenAI standard API text rates](https://developers.openai.com/api/docs/pricing.md). Cache writes assume 30-minute retention. Tool fees and speed premiums are excluded. A dash means no price is available. An asterisk marks a subtotal that excludes unpriced tokens.
+
+These figures cover records on this Mac. They can differ from account-wide usage and actual charges. See [Security and privacy](#security-and-privacy) for account matching and gaps in the records.
+
+<img src="https://raw.githubusercontent.com/tccpc/codex-ringside/main/docs/images/local-usage.png" width="396" alt="Local usage by task with sample data">
 
 ## Bottom task tabs
 
@@ -194,7 +208,11 @@ Ringside starts the host's bundled `codex app-server`, reads `account/rateLimits
 
 **The debug endpoint has no authentication.** Local software can execute JavaScript in the desktop renderer through it. Never expose, forward or proxy port 39222. Use this add-on only where you trust the other local software.
 
-Task tabs use sidebar metadata locally. Project names and task titles stay in the window. Tab preferences store the display mode and hashed IDs of pinned projects. Ringside does not read project files, message bodies or the conversation database, and has no telemetry.
+Task tabs use sidebar metadata in the window. Preferences store the display mode and hashed IDs of pinned projects. Ringside has no telemetry and does not open project files or the conversation database.
+
+The first hover reads usage metadata from JSONL files under `sessions/` and `archived_sessions/` in `CODEX_HOME` (default `~/.codex`), including `.jsonl.zst` when supported. Task names come from `session_index.jsonl`. Ringside skips message bodies, keeps the report in memory and sends it only to the requesting desktop window. It never uploads the report or writes it to disk.
+
+When the server supplies an account ID, only matching sessions count. Otherwise only records without an account ID count, and they may span multiple accounts. The panel flags unscoped results and warns when records cannot be read or matched.
 
 Ringside checks only the modification time of `auth.json`. The host CLI makes its own network requests. Automatic updates request the public GitHub release API and assets without account tokens or local settings, paths or images. Use `update --disable` to stop automatic requests.
 

@@ -2,7 +2,7 @@
 // task titles and navigation callbacks never leave the desktop document.
 function installRingsideTaskTabs(readProjects, settings, app) {
   const KEY = '__ringsideTaskTabs';
-  const VERSION = 4;
+  const VERSION = 6;
   const HEIGHT = 38;
   if (window[KEY]?.version === VERSION) {
     window[KEY].place();
@@ -55,17 +55,32 @@ function installRingsideTaskTabs(readProjects, settings, app) {
       white-space: nowrap; user-select: none; -webkit-app-region: no-drag;
     }
     [hidden] { display: none !important; }
-    .lane, .track, .group, button { display: flex; align-items: center; }
-    .lane { height: 100%; min-width: 0; flex: 1; gap: 3px; }
-    .pinned:has(+ .regular:not([hidden])) {
-      flex: 0 1 auto; max-width: 45%; padding-right: 3px; border-right: 1px solid var(--edge);
+    .lane, button { display: flex; align-items: center; }
+    .lane {
+      height: 100%; flex: 1 1 auto; gap: 3px;
+      /* Exclude settings, the divider and track spacing before sharing the row.
+         Even when scrolling, keep one icon and both arrows accessible. */
+      --available: calc(100% - 42px);
+      --icons: calc(3px + var(--items) * 29px);
+      --share: calc(3px + var(--items) * min(56px, var(--available) / var(--total)));
+      --extra: calc(var(--available) - var(--total) * 29px);
+      min-width: clamp(min(90px, var(--icons)), var(--share), var(--icons) + var(--extra));
     }
+    .pinned:has(+ .regular:not([hidden])) {
+      flex-grow: 0; padding-right: 3px; border-right: 1px solid var(--edge);
+    }
+    /* Share space across all buttons, regardless of project boundaries. */
     .track {
-      flex: 1; min-width: 0; height: 100%; overflow: auto hidden;
+      display: grid; grid-auto-flow: column; grid-auto-columns: minmax(26px, max-content);
+      align-items: center; justify-content: start; gap: 3px; padding-inline: 3px;
+      flex: 1 1 auto; min-width: 0; height: 100%; overflow: auto hidden;
       scrollbar-width: none; overscroll-behavior-x: contain; scroll-padding-inline: 4px;
     }
-    .group { gap: 3px; padding-inline: 3px 9px; flex: none; }
-    .group + .group::before { content: ""; height: 18px; width: 1px; background: var(--edge); margin-right: 5px; }
+    .group { display: contents; }
+    .group + .group .project { position: relative; margin-left: 6px; }
+    .group + .group .project::before {
+      content: ""; position: absolute; left: -6px; height: 18px; width: 1px; background: var(--edge);
+    }
     button {
       appearance: none; flex: none; justify-content: center; box-sizing: border-box;
       height: 28px; gap: 6px; padding: 0 9px; color: inherit; background: transparent;
@@ -76,8 +91,11 @@ function installRingsideTaskTabs(readProjects, settings, app) {
     button:disabled { opacity: .3; cursor: default; }
     button span { overflow: hidden; text-overflow: ellipsis; }
     .control { color: var(--muted); width: 26px; padding: 0; }
-    .project { color: var(--muted); font-size: 11.5px; padding-inline: 6px; font-weight: 600; }
-    .project span { max-width: min(146px, 32vw); }
+    .group button {
+      --spacing: clamp(4px, 8vw / var(--total), 9px);
+      min-width: 0; gap: min(6px, var(--spacing)); padding-inline: var(--spacing);
+    }
+    .group .project { color: var(--muted); font-size: 11.5px; padding-inline: min(6px, var(--spacing)); font-weight: 600; }
     .pinned .project svg { color: var(--accent); }
     .project[aria-expanded=true] { background: var(--hover); color: inherit; }
     .menu {
@@ -91,7 +109,7 @@ function installRingsideTaskTabs(readProjects, settings, app) {
     .menu button { width: 100%; height: 30px; justify-content: flex-start; gap: 9px; }
     .menu button:focus-visible { outline: none; background: var(--hover); }
     .menu svg { color: var(--muted); }
-    .task { max-width: min(212px, 54vw); background: var(--hover); }
+    .task { background: var(--hover); }
     .task:hover { border-color: var(--edge); }
     .task[aria-current=page] {
       background: light-dark(white, #393e48); border-color: var(--edge);
@@ -400,7 +418,11 @@ function installRingsideTaskTabs(readProjects, settings, app) {
     // Pin order should stay stable as the apps re-sort their sidebars.
     fixed.track.replaceChildren(...[...pinned].map(key => pinnedGroups.get(key)).filter(Boolean));
     regular.track.replaceChildren(others);
-    for (const { lane, track } of lanes) lane.hidden = !track.childElementCount;
+    host.style.setProperty('--total', projects.size + actions.size);
+    for (const { lane, track } of lanes) {
+      lane.hidden = !track.childElementCount;
+      lane.style.setProperty('--items', track.querySelectorAll('button').length);
+    }
     lanes.forEach(({ track, measure }, index) => {
       measure();
       track.scrollLeft = offsets[index];

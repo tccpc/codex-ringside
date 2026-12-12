@@ -7,11 +7,11 @@ function readRingsideProjects() {
   const projects = new Map();
   const projectByKey = new Map();
   const projectByPath = new Map();
-  const tasks = new Map();
   const states = new Map([
     ['unread', 'review'], ['working', 'running'], ['input', 'input'], ['approval', 'approval']
   ]);
   const priority = [...states.values()];
+  const stateOf = row => states.get(row.getAttribute('data-sidebar-indicator'));
   const attr = (node, key) => node?.getAttribute('data-app-action-sidebar-' + key);
   const threadKey = row => {
     const kind = attr(row, 'thread-kind');
@@ -75,17 +75,26 @@ function readRingsideProjects() {
     return false;
   }
 
+  // A collapsed section (notably Recents) can retain a stale snapshot even
+  // after a task has finished. Prefer live rows, then rows in folded projects.
+  function rowRank(row) {
+    if (row.closest('[data-app-action-sidebar-section-collapsed="true"]')) return 0;
+    return row.closest('[inert], [hidden], [aria-hidden="true"], [data-sidebar-collapsed="true"]') ? 1 : 2;
+  }
+
   // Re-resolve on click so a re-render or a re-used sidebar row cannot open another thread.
   function openThread(id) {
-    let target;
+    let target, bestRank = -1;
     for (const sidebar of document.querySelectorAll('[data-sidebar-navigation-root]')) {
       for (const row of sidebar.querySelectorAll(rowSelector)) {
         if (threadKey(row) !== id || row.getAttribute('aria-disabled') === 'true') continue;
         const button = row.querySelector('[data-interactive-row-button], [data-interactive-row-link]');
         if (button?.disabled || button?.getAttribute('aria-disabled') === 'true') continue;
-        // Collapsed projects keep inert rows mounted. Prefer a visible copy when present.
-        if (!row.closest('[inert], [hidden]')) return (button || row).click();
-        target ??= button || row;
+        const rank = rowRank(row);
+        if (rank > bestRank) {
+          target = button || row;
+          bestRank = rank;
+        }
       }
     }
     target?.click();
@@ -115,31 +124,35 @@ function readRingsideProjects() {
     }
   }
 
-  for (const sidebar of sidebars) {
-    for (const row of sidebar.querySelectorAll(rowSelector)) {
-      const state = states.get(row.getAttribute('data-sidebar-indicator'));
-      if (!state) continue;
-      const id = threadKey(row);
-      const label = attr(row, 'thread-title') || row.querySelector('[data-thread-title]')?.textContent.trim();
-      if (!id || !label) continue;
-      const active = attr(row, 'thread-active') === 'true' || row.getAttribute('aria-current') === 'page'
-        || !!row.closest('[data-sidebar-active-conversation]');
+  const ungrouped = { id: 'ringside:ungrouped', label: '未分组', tasks: [] };
+  const rows = [...sidebars].flatMap(sidebar => [...sidebar.querySelectorAll(rowSelector)]);
+  for (const [id, copies] of Map.groupBy(rows, threadKey)) {
+    if (!id || !copies.some(stateOf)) continue;
+    let project, task, bestRank = -1;
+    for (const row of copies) {
+      // A hidden copy can still supply the project for a visible recent row.
       const list = row.closest('[data-app-action-sidebar-project-list-id]');
       const groupId = row.closest(container)?.getAttribute('data-sidebar-project-container-id');
-      const project = projects.get(attr(list, 'project-list-id') || groupId?.replace(/^project:/, ''));
-      const previous = tasks.get(id);
-      if (previous) {
-        if (project) previous.project = project;
-        previous.task.active ||= active;
-        if (priority.indexOf(state) > priority.indexOf(previous.task.state)) previous.task.state = state;
+      project = projects.get(attr(list, 'project-list-id') || groupId?.replace(/^project:/, '')) || project;
+      const rank = rowRank(row);
+      if (rank < bestRank) continue;
+      const label = attr(row, 'thread-title') || row.querySelector('[data-thread-title]')?.textContent.trim();
+      if (!label) continue;
+      // No indicator on a newer copy means the task is already read.
+      const state = stateOf(row);
+      const active = attr(row, 'thread-active') === 'true' || row.getAttribute('aria-current') === 'page'
+        || !!row.closest('[data-sidebar-active-conversation]');
+      if (rank > bestRank) {
+        bestRank = rank;
+        task = { id, label, state, active, open: () => openThread(id) };
+        project ??= inferProject(row, id);
       } else {
-        const task = { id, label, state, active, open: () => openThread(id) };
-        tasks.set(id, { project: project || inferProject(row, id), task });
+        task.active ||= active;
+        if (priority.indexOf(state) > priority.indexOf(task.state)) task.state = state;
       }
     }
+    if (task?.state) (project || ungrouped).tasks.push(task);
   }
-  const ungrouped = { id: 'ringside:ungrouped', label: '未分组', tasks: [] };
-  for (const { project, task } of tasks.values()) (project || ungrouped).tasks.push(task);
   if (ungrouped.tasks.length) projects.set(ungrouped.id, ungrouped);
   return [...projects.values()];
 }

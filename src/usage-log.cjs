@@ -138,13 +138,17 @@ class UsageLog {
   async read(sinceMs) {
     const files = [];
     let partial = false;
-    for (const name of ['sessions', 'archived_sessions']) {
-      const root = path.join(this.home, name);
+    // Some Node versions follow directory symlinks with recursive readdir.
+    // Inspect each directory before descending, including both session roots.
+    const directories = ['sessions', 'archived_sessions'].map(name => path.join(this.home, name));
+    while (directories.length) {
+      const root = directories.pop();
       try {
         if (!(await fs.promises.lstat(root)).isDirectory()) continue;
-        const entries = await fs.promises.readdir(root, { recursive: true, withFileTypes: true });
+        const entries = await fs.promises.readdir(root, { withFileTypes: true });
         for (const entry of entries) {
-          if (entry.isFile() && /\.jsonl(?:\.zst)?$/.test(entry.name)) files.push(path.join(entry.parentPath, entry.name));
+          if (entry.isDirectory()) directories.push(path.join(root, entry.name));
+          else if (entry.isFile() && /\.jsonl(?:\.zst)?$/.test(entry.name)) files.push(path.join(root, entry.name));
         }
       } catch (error) {
         if (error.code !== 'ENOENT') partial = true;

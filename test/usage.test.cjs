@@ -86,6 +86,30 @@ test('tasks and models reconcile to the daily totals, keeping unknown prices sep
   }
 });
 
+test('a speed change affects only subsequent USD estimates across daily, task, model and trend totals', async t => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'ringside-speeds-'));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(home, 'sessions'));
+  const now = new Date().setHours(12, 0, 0, 0);
+  const line = (type, payload, at = now) => JSON.stringify({ timestamp: new Date(at), type, payload }) + '\n';
+  const settings = service_tier => line('event_msg', { type: 'thread_settings_applied', thread_settings: { service_tier } });
+  const count = at => line('event_msg', { type: 'token_count', info: {
+    last_token_usage: { input_tokens: 125000, output_tokens: 25000 }
+  } }, at);
+  fs.writeFileSync(path.join(home, 'sessions', 'mixed.jsonl'),
+    line('session_meta', { id: 'mix' }) + line('turn_context', { model: 'gpt-6.2-sol' })
+    + count(now - 86400000) + settings('priority') + count(now - 1000) + settings('default') + count(now));
+  const [week] = (await createUsageReader(home)({}, now)).periods;
+  for (const [row, usd, tokens] of [[week, 2, 450000], [week.days[0], 1.5, 300000], [week.days[1], 0.5, 150000]]) {
+    assert.equal(!!row.hasFast, row !== week.days[1]);
+    assert.equal(row.tokens, tokens);
+    assert.equal(row.usd, usd);
+    assert.equal(row.tasks[0].usd, usd);
+    assert.equal(row.models[0].usd, usd);
+    assert.equal(row.trend.reduce((sum, slice) => sum + slice.usd, 0), usd);
+  }
+});
+
 test('scoped and legacy records never expose each other’s task names or model usage', () => {
   const now = Date.now();
   const sessions = ['one', 'two', null].map(accountId => ({

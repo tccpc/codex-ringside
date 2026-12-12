@@ -19,7 +19,8 @@ function usageFixture(count = 5) {
       output: 2380, reasoning: 1600
     });
     return { id, accountId: 'sample', events: [
-      event(index, index === 4 ? 'unlisted' : index % 2 ? 'gpt-6.2-sol' : 'gpt-6.3-astra'),
+      { ...event(index, index === 4 ? 'unlisted' : index % 2 ? 'gpt-6.2-sol' : 'gpt-6.3-astra'),
+        serviceTier: ['fast', 'ultrafast'][index] },
       event(26, 'gpt-5.4'), event(80, 'gpt-5.4')
     ] };
   });

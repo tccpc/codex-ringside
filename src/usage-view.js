@@ -197,7 +197,7 @@ function createRingsideUsageView(element, style, reposition, icon) {
   const list = element('ringside-usage-list');
   list.tabIndex = 0;
   const note = element('ringside-usage-note');
-  note.title = '按每次请求的标准 API 文本单价估算，缓存写入按 30 分钟计算。未计入工具费、加速或其他加价。';
+  note.title = '按模型和请求当时的 API 单价估算。Fast（含 Priority）和 Ultrafast 分别计价，未记录模式时按标准价。缓存写入按 30 分钟计算，不含工具费。';
   body.append(periods, summary, columns, searchBox, list, note);
   root.append(header, status, body);
 
@@ -338,7 +338,8 @@ function createRingsideUsageView(element, style, reposition, icon) {
       subtotal('其中缓存', selected.cached, cache.ratio), subtotal('其中推理', selected.reasoning, reasoning.ratio));
     searchBox.hidden = group !== 0 || selected.tasks.length <= 8;
     if (!refresh || searchBox.hidden) search.value = '';
-    const notes = ['按 API 标准价估算，非实际扣费'];
+    const speeds = [selected.hasFast && 'Fast', selected.hasUltrafast && 'Ultrafast'].filter(Boolean);
+    const notes = [speeds.length ? `按 API 价估算，含 ${speeds.join('、')} 加价` : '按 API 标准价估算', '非实际扣费'];
     if (report.partial) notes.push('部分本机记录未能统计');
     if (report.unscoped) notes.push('记录未区分账号');
     note.replaceChildren(icon('info', 12), notes.join(' · '));

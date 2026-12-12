@@ -20,7 +20,8 @@ Hover over the ring to see **本机用量**. Choose today, the last seven local 
 - The charts show token and cost trends. The bars show the share of input served from cache and the share of output used for reasoning.
 - Token counts use 万 (10,000) and 亿 (100,000,000) with up to two decimal places. Hover over a count for its exact value.
 - Total tokens equal input plus output. Input includes cache hits and output includes reasoning. Ringside merges continued logs for the same task and counts duplicate archive records once. Subagents count toward the parent task when they share a session ID.
-- Ringside estimates USD per request using bundled [OpenAI standard API text rates](https://developers.openai.com/api/docs/pricing.md). Cache writes assume 30-minute retention. Tool fees and speed premiums are excluded. A dash means no price is available. An asterisk marks a subtotal that excludes unpriced tokens.
+- Ringside estimates USD per request using bundled [OpenAI API text rates](https://developers.openai.com/api/docs/pricing.md) for the model and recorded speed. Fast (formerly Priority) and Ultrafast have separate rates. Requests without a recorded speed use Standard rates. Speed premiums leave token counts unchanged.
+- Cache writes assume 30-minute retention. Estimates exclude tool fees and requests without a published rate for the model and speed. A dash means no price is available. An asterisk marks a subtotal that excludes unpriced tokens.
 
 These figures cover records on this Mac. They can differ from account-wide usage and actual charges. See [Security and privacy](#security-and-privacy) for account matching and gaps in the records.
 

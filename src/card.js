@@ -1,6 +1,6 @@
 // Runs inside the Codex renderer. cdp.cjs supplies the optional usage view.
 function installCodexRingsideCard(createUsageView) {
-  const VERSION = 21;
+  const VERSION = 22;
   const KEY = '__codexRingsideCard';
   const STALE_AFTER_MS = 150000;
   const TICKS = 30;

@@ -296,7 +296,8 @@ test('hover loads local usage on demand, switching models, quota cycles, and ind
   await tokens(week.days[0]);
   assert.match(await summary.innerText(), /其中缓存/);
   assert.match(await summary.innerText(), /其中推理/);
-  assert.match(await tip.innerText(), /\$2\.31\*/);
+  assert.match(await tip.innerText(), /\$4\.28\*/);
+  assert.match(await tip.locator('.ringside-usage-note').innerText(), /含 Fast、Ultrafast 加价/);
   assert.match(await tip.innerText(), /未计价/);
   assert.match(await list.innerText(), /优化侧栏项目分组/);
   assert.ok(!JSON.stringify(await status()).includes('优化侧栏'));
@@ -313,6 +314,7 @@ test('hover loads local usage on demand, switching models, quota cycles, and ind
   assert.equal(await list.getByRole('button').count(), 7);
   await list.getByRole('button').nth(1).click();
   await tokens(week.days[1]);
+  assert.match(await tip.locator('.ringside-usage-note').innerText(), /按 API 标准价估算/);
   await click('模型');
   assert.match(await list.innerText(), /gpt-5.4/);
   await click('每日');

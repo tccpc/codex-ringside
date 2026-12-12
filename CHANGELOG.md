@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.5.1 (2026-12-12)
+
+### Fast 和 Ultrafast 费用估算
+
+- 修复加速请求按标准价估算导致金额偏低的问题。切换速度后，后续请求按对应模型的 API 价格计算。Fast（含旧称 Priority）和 Ultrafast 分别计价，Token 数不变。
+- 面板会标明所选时段的估算金额包含哪些加速费用。同一请求在归档中重复出现时只统计一次，优先使用带速度记录的副本。
+- 未记录速度时按标准价估算。没有对应报价的请求仍计入 Token 总数，金额旁的星号表示仅部分用量已计价。
+
+### Fast and Ultrafast cost estimates
+
+- USD estimates now use the model’s API rate for each request’s recorded speed. Switching between Standard, Fast (formerly Priority) and Ultrafast changes the cost of subsequent requests without changing token counts.
+- The panel shows which speed premiums are included in the selected period. Overlapping archives count each request once and retain its recorded speed when available.
+- Requests without a recorded speed use Standard rates. Requests without a matching price still count toward total tokens. An asterisk marks a partial cost estimate.
+
 ## 0.5.0 (2026-12-12)
 
 ### 本机用量

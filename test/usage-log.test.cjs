@@ -25,6 +25,9 @@ const count = n => ({
 const tokens = (n, last = 1, ms = at) => line('event_msg', {
   type: 'token_count', info: { total_token_usage: count(n), last_token_usage: count(last) }
 }, ms);
+const settings = tier => line('event_msg', {
+  type: 'thread_settings_applied', thread_settings: { service_tier: tier }
+});
 
 test('reads only usage metadata, attributing new tokens once across repeated snapshots and model changes', async t => {
   const { file, log } = fixture(t);
@@ -40,6 +43,31 @@ test('reads only usage metadata, attributing new tokens once across repeated sna
     { at: at + 3, model: 'model-b', input: 10, cached: 2, write: 1, output: 5, reasoning: 3 }
   ] }]);
   assert.deepEqual(await log.read(Date.now() + 60000), { sessions: [], partial: false });
+});
+
+test('applies thread tier changes in order across turns and incremental reads', async t => {
+  const { file, log } = fixture(t);
+  fs.writeFileSync(file, meta('thread') + context('model') + tokens(1)
+    + settings('priority') + tokens(1) + tokens(2));
+  const first = await log.read(0);
+  assert.deepEqual(first.sessions[0].events.map(e => e.serviceTier), [undefined, 'fast']);
+  fs.appendFileSync(file, context('model') + tokens(3) + settings('ultrafast') + tokens(4)
+    + settings('default') + tokens(5) + settings('fast') + context('model') + tokens(6));
+  const { sessions, partial } = await log.read(0);
+  assert.equal(partial, false);
+  assert.deepEqual(sessions[0].events.map(e => e.serviceTier),
+    [undefined, 'fast', 'fast', 'ultrafast', undefined, 'fast']);
+  assert.equal(Object.hasOwn(sessions[0].events[4], 'serviceTier'), false);
+});
+
+test('turn and request tier overrides expire independently', async t => {
+  const { file, log } = fixture(t);
+  fs.writeFileSync(file, meta('thread') + settings('priority')
+    + line('turn_context', { model: 'model', service_tier: 'default' }) + tokens(1)
+    + line('event_msg', { type: 'token_count', info: { total_token_usage: count(2), service_tier: 'ultrafast' } })
+    + tokens(3) + context('model') + tokens(4));
+  const { sessions } = await log.read(0);
+  assert.deepEqual(sessions[0].events.map(e => e.serviceTier), [undefined, 'ultrafast', undefined, 'fast']);
 });
 
 test('keeps child usage under the root, skipping inherited history and duplicate archived copies', async t => {
@@ -65,7 +93,7 @@ test('combines reset and resumed rollouts, counting overlapping archive events o
   fs.writeFileSync(file, head + tokens(1) + tokens(1, 1, at + 1));
   const second = head + tokens(1, 1, at + 2);
   fs.writeFileSync(path.join(archive, 'overlap.jsonl'), second);
-  fs.writeFileSync(path.join(dir, 'reset.jsonl'), second + tokens(3, 2, at + 3));
+  fs.writeFileSync(path.join(dir, 'reset.jsonl'), head + settings('fast') + tokens(1, 1, at + 2) + tokens(3, 2, at + 3));
   fs.writeFileSync(path.join(dir, 'resume.jsonl'), head + tokens(6, 3, at + 4));
   fs.writeFileSync(path.join(dir, 'other.jsonl'), meta('other', { creator_account_id: 'a' }) + context('model') + tokens(1));
   fs.writeFileSync(path.join(dir, 'account.jsonl'), meta('thread', { creator_account_id: 'b' }) + context('model') + tokens(1));
@@ -75,6 +103,7 @@ test('combines reset and resumed rollouts, counting overlapping archive events o
     assert.equal(sessions.length, 3);
     const main = sessions.find(s => s.accountId === 'a' && s.id === 'thread');
     assert.deepEqual(main.events.map(e => [e.at - at, e.input]), [[0, 10], [2, 10], [3, 20], [4, 30]]);
+    assert.deepEqual(main.events.map(e => e.serviceTier), [undefined, 'fast', 'fast', undefined]);
     assert.equal(sessions.reduce((sum, s) => sum + s.events.length, 0), 6);
   }
 });
@@ -83,9 +112,10 @@ test('a continued subagent rollout uses record ordinals to identify inherited hi
   const { file, log } = fixture(t);
   const ordinal = (line, n) => JSON.stringify({ ...JSON.parse(line), ordinal: n }) + '\n';
   fs.writeFileSync(file, meta('child', { session_id: 'parent', subagent_history_start_ordinal: 80 })
-    + ordinal(tokens(9), 79) + ordinal(context('model'), 102) + ordinal(tokens(18, 2), 105));
+    + ordinal(settings('priority'), 78) + ordinal(tokens(9), 79) + ordinal(context('model'), 102) + ordinal(tokens(18, 2), 105));
   const { sessions } = await log.read(0);
   assert.deepEqual(sessions[0].events.map(e => [e.model, e.input]), [['model', 20]]);
+  assert.equal(sessions[0].events[0].serviceTier, undefined);
 });
 
 test('handles incremental appends, incomplete writes, replacement and deletion without mutating earlier results', async t => {

@@ -73,6 +73,8 @@ function add(bucket, id, event, usd) {
   bucket.cached += event.cached;
   bucket.output += event.output;
   bucket.reasoning += event.reasoning;
+  if (usd !== null && event.serviceTier === 'fast') bucket.hasFast = true;
+  if (usd !== null && event.serviceTier === 'ultrafast') bucket.hasUltrafast = true;
   addRow(bucket.tasks, id, tokens, usd);
   addRow(bucket.models, event.model || '未知模型', tokens, usd);
 }

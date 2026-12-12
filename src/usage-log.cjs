@@ -6,7 +6,7 @@ const zlib = require('node:zlib');
 const { pipeline } = require('node:stream/promises');
 
 const text = value => typeof value === 'string' && value.length > 0 && value.length <= 256 ? value : null;
-const USAGE_HEADER = /"type"\s*:\s*"(session_meta|turn_context|token_count)"/;
+const USAGE_HEADER = /"type"\s*:\s*"(session_meta|turn_context|thread_settings_applied|token_count)"/;
 const valid = value => Number.isSafeInteger(value) && value >= 0;
 const digest = line => createHash('sha256').update(line).digest('hex');
 
@@ -19,7 +19,15 @@ function counts(raw) {
   return Object.values(values).every(valid) ? values : null;
 }
 
-function addUsage(state, timestamp, info) {
+// Keep only the speed used for pricing. Older clients record Fast as priority.
+function speed(value) {
+  const tier = text(value)?.trim().toLowerCase();
+  if (tier === 'fast' || tier === 'priority') return 'fast';
+  return tier === 'ultrafast' ? tier : null;
+}
+
+function addUsage(state, timestamp, payload) {
+  const { info } = payload;
   if (!info) return; // A rate-limit update need not include token usage.
   const total = counts(info.total_token_usage);
   const last = counts(info.last_token_usage);
@@ -44,7 +52,11 @@ function addUsage(state, timestamp, info) {
     state.partial = true;
     return;
   }
-  if (usage.input || usage.output) state.events.push({ at, model: state.model, ...usage });
+  if (!usage.input && !usage.output) return;
+  const event = { at, model: state.model, ...usage };
+  const tier = speed(info.last_token_usage?.service_tier ?? info.service_tier ?? payload.service_tier ?? state.turnTier);
+  if (tier) event.serviceTier = tier;
+  state.events.push(event);
 }
 
 function parseLine(state, line) {
@@ -63,12 +75,18 @@ function parseLine(state, line) {
     state.thread = text(p?.id) ?? text(p?.session_id);
     state.id = text(p?.session_id) ?? state.thread;
     state.accountId = text(p?.creator_account_id);
+    state.turnTier = state.threadTier = speed(p?.service_tier ?? p?.thread_settings?.service_tier);
     if (lineNumber === 0 && state.thread) state.header = { size: line.length, hash: digest(line) };
     if (valid(p?.subagent_history_start_ordinal)) state.skipUntil = p.subagent_history_start_ordinal;
   } else if (record?.type === 'turn_context') {
     state.model = text(p?.model);
+    state.turnTier = speed(p?.service_tier ?? state.threadTier);
+  } else if (record?.type === 'event_msg' && p?.type === 'thread_settings_applied'
+    && p.thread_settings?.service_tier !== undefined) {
+    // Settings can arrive on either side of turn_context and persist across turns.
+    state.turnTier = state.threadTier = speed(p.thread_settings.service_tier);
   } else if (record?.type === 'event_msg' && p?.type === 'token_count') {
-    addUsage(state, record.timestamp, p.info);
+    addUsage(state, record.timestamp, p);
   }
 }
 
@@ -124,9 +142,17 @@ async function readRecords(handle, compressed, stat, cached) {
 // all of a segment. Deduplicate matching events across files only. Keep
 // same-sized requests at different timestamps and leave cached arrays intact.
 function mergeEvents(previous, next) {
-  const seen = new Set(previous.map(event => JSON.stringify(event)));
-  return previous.concat(next.filter(event => !seen.has(JSON.stringify(event))))
-    .sort((a, b) => a.at - b.at);
+  // A resumed copy can lack the earlier settings record. Prefer the copy
+  // with speed information without counting the same tokens twice.
+  const key = ({ serviceTier, ...event }) => JSON.stringify(event);
+  const seen = new Map(previous.map((event, index) => [key(event), index]));
+  const merged = previous.slice();
+  for (const event of next) {
+    const index = seen.get(key(event));
+    if (index === undefined) merged.push(event);
+    else if (!merged[index].serviceTier && event.serviceTier) merged[index] = event;
+  }
+  return merged.sort((a, b) => a.at - b.at);
 }
 
 class UsageLog {

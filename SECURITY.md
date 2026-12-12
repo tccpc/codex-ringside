@@ -13,6 +13,7 @@ Uninstall removes the agent and UI. The listener belongs to the desktop process 
 ## Data handling
 
 - The app-server client requests rate-limit data and receives rate-limit updates. It does not request projects or chats. Server stderr is drained without logging because it can contain account details.
+- Task tabs read sidebar metadata in the desktop window, including project names and paths, thread IDs, titles and status indicators. They do not read message bodies. Names and titles stay in the window. Tab settings store the display mode and a 64-bit hash of each pinned project ID. The `cdp.windows[].taskTabs` diagnostic contains only the mode, visibility, counts and refresh failure flag.
 - Only the modification time of `auth.json` is checked. Ringside does not read its contents. The host CLI has its own authentication/network behavior.
 - Wallpaper and selected-image processing is local. Settings, images, backups and logs stay on the machine. There is no Ringside telemetry or upload endpoint.
 - Automatic updates request the public GitHub latest-release API and release assets over HTTPS, without authentication tokens or local settings, paths or images. They are enabled by default and can be disabled with `codex-ringside update --disable`.

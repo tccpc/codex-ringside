@@ -1,6 +1,7 @@
 'use strict';
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
+const { createPanelHandler } = require('../src/agent.cjs');
 const { assertLoopback, buildBootstrapScript, isMainWindow } = require('../src/cdp.cjs');
 const { LABEL, agentConfig, paths, plistXml, trashItems } = require('../src/launchd.cjs');
 
@@ -32,6 +33,17 @@ test('only app windows count as main windows', () => {
 
 test('the bootstrap script is valid JavaScript', () => {
   assert.doesNotThrow(() => new Function(buildBootstrapScript()));
+});
+
+test('selecting the current image finishes the picker without sending a duplicate background', async () => {
+  const notices = [];
+  const notify = message => notices.push(message);
+  const handle = createPanelHandler({ saveImage: async () => {}, rebuild: async () => null });
+  const packet = index => JSON.stringify({ upload: { id: 'same', name: 'photo.png', index, chunk: 'YQ==', done: index === 1 } });
+  assert.equal(await handle(packet(0), notify), null);
+  assert.deepEqual(notices, []);
+  assert.equal(await handle(packet(1), notify), null);
+  assert.deepEqual(notices, [null]);
 });
 
 test('uninstall gives every installed item its own name in the Trash', () => {

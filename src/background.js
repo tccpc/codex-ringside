@@ -1,9 +1,11 @@
 // Runs inside the Codex renderer. Must stay self-contained: cdp.cjs injects this file as text.
 function installCodexRingsideBackground() {
-  const VERSION = 12;
+  const VERSION = 15;
   const KEY = '__codexRingsideBackground';
   const ATTRIBUTE = 'data-ringside-background';
   const PAGE_LAYER = 'data-ringside-page-layer';
+  const MAC_BACKDROP = 'body > .macos-window-backdrop';
+  const OPAQUE = 'data-ringside-native-opaque';
   const SWEEP_MS = 250;
   const SWEEP_POINTS = [0.25, 0.5, 0.75];
   const UNTOUCHED = '.xterm, pre, code, webview, iframe, canvas, video';
@@ -13,6 +15,10 @@ function installCodexRingsideBackground() {
   const GLASS_FLOOR = 0.3;
   const MIN_CROP = 0.05;
   const INVISIBLE_TRANSPARENCY = 95;
+  const MAX_EDGE = 3840;
+  const UPLOAD_CHUNK_BYTES = 384 * 1024;
+  const MAX_RAW_UPLOAD = 32 * 1024 * 1024;
+  const MAX_UPLOAD_BYTES = 64 * 1024 * 1024;
   const ZOOM_RANGE = [10, 400];
   const FRAME_MAX = [290, 180];
   const THEMES = [['system', '跟随系统'], ['light', '浅色'], ['dark', '深色']];
@@ -132,19 +138,31 @@ function installCodexRingsideBackground() {
   const effectControls = element('ringside-group');
   effectControls.append(transparencyField.wrapper, blurField.wrapper);
 
+  const taskModes = segmented('底部任务栏的项目分组', [
+    ['active', '仅有任务时'], ['always', '项目常显'], ['off', '关闭标签栏']
+  ], mode => setTaskTabs({ ...config.taskTabs, mode }));
+  const taskSettings = element('ringside-group');
+  taskSettings.append(element('ringside-panel-title', '底部任务栏 · 项目分组'), taskModes.group);
+
   const hint = element('ringside-hint');
   const fileInput = element('', null, 'input');
   fileInput.type = 'file';
   fileInput.accept = 'image/*';
   fileInput.hidden = true;
-  panel.append(themeControls, element('ringside-panel-title', '背景'), sources.group, imageControls, effectControls, hint, fileInput);
+  const pickMissingImage = button('ringside-action', '选择图片', () => fileInput.click());
+  panel.append(themeControls, element('ringside-panel-title', '背景'), sources.group,
+    pickMissingImage, imageControls, effectControls, hint, taskSettings, fileInput);
 
   const style = element('', null, 'style');
   style.id = 'codex-ringside-background-style';
   const panelDark = 'background: var(--color-surface-elevated-secondary, #2c2e2c); color: var(--color-text-primary, #edf0ed);';
   style.textContent = `
     html[${ATTRIBUTE}], html[${ATTRIBUTE}] body { background: transparent !important; }
+    html[${ATTRIBUTE}] [data-app-shell-page-surface] { background-image: none !important; }
+    /* The app can append its opaque layer after our picture. Keep it underneath. */
+    html[${ATTRIBUTE}] ${MAC_BACKDROP} { z-index: -2 !important; }
     html[${ATTRIBUTE}] [data-app-shell-page-surface],
+    html[${ATTRIBUTE}] [data-app-shell-surface-backing],
     html[${ATTRIBUTE}] [data-app-shell-main-surface],
     html[${ATTRIBUTE}] [data-app-shell-main-titlebar],
     html[${ATTRIBUTE}] [data-sidebar-navigation-root],
@@ -163,9 +181,9 @@ function installCodexRingsideBackground() {
     #codex-ringside-backdrop { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; contain: strict; }
     #codex-ringside-backdrop[hidden], #codex-ringside-panel[hidden], #codex-ringside-panel [hidden] { display: none !important; }
     #codex-ringside-backdrop .ringside-backdrop-base { position: absolute; inset: 0; background: var(--color-surface, #fff); }
-    html.electron-opaque #codex-ringside-backdrop .ringside-backdrop-base { opacity: 1 !important; }
+    #codex-ringside-backdrop[${OPAQUE}] .ringside-backdrop-base { opacity: 1 !important; }
     #codex-ringside-backdrop .ringside-backdrop-image { position: absolute; }
-    html[${ATTRIBUTE}="glass"]:not(.electron-opaque) #codex-ringside-backdrop .ringside-backdrop-image { display: none; }
+    html[${ATTRIBUTE}="glass"] #codex-ringside-backdrop:not([${OPAQUE}]) .ringside-backdrop-image { display: none; }
     #codex-ringside-panel {
       box-sizing: border-box; position: fixed; z-index: 2147483000; width: 320px; max-height: calc(100vh - 16px); overflow-y: auto; padding: 14px;
       display: flex; flex-direction: column; gap: 10px;
@@ -177,6 +195,10 @@ function installCodexRingsideBackground() {
     html.dark #codex-ringside-panel, html[data-theme="dark"] #codex-ringside-panel { ${panelDark} }
     @media (prefers-color-scheme: dark) {
       html:not(.light):not([data-theme="light"]) #codex-ringside-panel { ${panelDark} }
+    }
+    #codex-ringside-panel[data-task-settings] {
+      left: auto !important; top: auto !important; right: 8px; bottom: 46px;
+      max-width: calc(100vw - 16px); max-height: calc(100vh - 54px);
     }
     #codex-ringside-panel .ringside-panel-title { font-weight: 600; }
     #codex-ringside-panel .ringside-group { display: flex; flex-direction: column; gap: 8px; }
@@ -218,6 +240,9 @@ function installCodexRingsideBackground() {
   let config = { source: 'default', image: null, transparency: 45, blur: 0, ...IMAGE_EDITS };
   let payload = null;
   let notice = null;
+  let unreadNotice = false;
+  let loading = false;
+  let uploadSerial = 0;
   let pending = null;
   let sendTimer = null;
   let trackTimer = null;
@@ -232,10 +257,12 @@ function installCodexRingsideBackground() {
   let lastSweep = 0;
   let themeAccess = null;
   let theme = null;
+  let nativeBackdrop;
   let disposed = false;
   const images = new Map();
 
   const hasImage = () => config.source === 'image' && images.has(payload?.image);
+  const hasNativeGlass = () => !root.classList.contains('electron-opaque') && nativeBackdrop?.style.opacity !== '1';
   const windowBox = (margin = 0) => ({ width: innerWidth + margin * 2, height: innerHeight + margin * 2 });
 
   function currentScreen() {
@@ -399,14 +426,15 @@ function installCodexRingsideBackground() {
 
   function hintText() {
     if (notice) return notice;
+    if (loading) return '正在切换图片…';
     if (payload?.error) return payload.error;
     if (config.source !== 'glass' && config.source !== 'default' && config.transparency >= INVISIBLE_TRANSPARENCY) {
       return `透明度 ${config.transparency}%，图片几乎看不见，把滑块往回拉`;
     }
     if (config.source === 'glass') {
-      return root.classList.contains('electron-opaque')
-        ? '窗口失焦或过大，系统毛玻璃已暂停，暂用模糊壁纸代替'
-        : '实时透出桌面和其他窗口';
+      return hasNativeGlass()
+        ? '实时透出桌面和其他窗口'
+        : '窗口失焦或过大，系统毛玻璃已暂停，暂用模糊壁纸代替';
     }
     if (config.source === 'wallpaper') return '显示桌面壁纸，看不到其他窗口';
     if (cropping) return '拖动方框选择保留的区域';
@@ -444,7 +472,12 @@ function installCodexRingsideBackground() {
     themeControls.hidden = theme === null;
     for (const [name, node] of themes.buttons) node.setAttribute('aria-checked', String(name === theme));
     for (const [name, node] of sources.buttons) node.setAttribute('aria-checked', String(name === source));
-    imageControls.hidden = !hasImage();
+    for (const [mode, node] of taskModes.buttons) {
+      node.setAttribute('aria-checked', String(mode === (config.taskTabs?.mode ?? 'active')));
+    }
+    const imageReady = hasImage();
+    pickMissingImage.hidden = source !== 'image' || imageReady;
+    imageControls.hidden = !imageReady;
     effectControls.hidden = source === 'default';
     for (const [name, node] of layouts.buttons) node.setAttribute('aria-checked', String(name === config.layout));
     for (const item of fields) {
@@ -461,11 +494,17 @@ function installCodexRingsideBackground() {
     blurField.wrapper.hidden = source === 'glass';
     hint.textContent = hintText();
     hint.hidden = !hint.textContent;
-    if (hasImage()) renderFrame();
+    if (imageReady) renderFrame();
     positionPanel();
   }
 
+  function setTaskTabs(taskTabs) {
+    adjust({ taskTabs });
+    flush();
+  }
+
   function render() {
+    window.__ringsideTaskTabs?.configure(config.taskTabs);
     renderBackdrop();
     if (!panel.hidden) renderPanel();
   }
@@ -478,12 +517,15 @@ function installCodexRingsideBackground() {
   }
 
   function notify(message) {
+    loading = false;
     notice = message;
+    unreadNotice = panel.hidden && Boolean(message);
     if (!panel.hidden) renderPanel();
   }
 
   function post(changes) {
     notice = null;
+    unreadNotice = false;
     if (typeof window.__codexRingsideSend !== 'function') {
       notify('后台任务未连接');
       return;
@@ -561,27 +603,90 @@ function installCodexRingsideBackground() {
       fileInput.click();
       return;
     }
+    uploadSerial++;
+    loading = false;
     flush();
     post({ source });
   }
 
-  function onFileChosen() {
+  function bytesToBase64(bytes) {
+    const step = 0x8000;
+    const parts = [];
+    for (let i = 0; i < bytes.length; i += step) {
+      parts.push(String.fromCharCode(...bytes.subarray(i, i + step)));
+    }
+    return btoa(parts.join(''));
+  }
+
+  async function prepareUploadFile(file) {
+    if (file.size <= MAX_RAW_UPLOAD) {
+      return { name: file.name || 'image', bytes: new Uint8Array(await file.arrayBuffer()) };
+    }
+    try {
+      const bitmap = await createImageBitmap(file);
+      const longest = Math.max(bitmap.width, bitmap.height);
+      const scale = longest > MAX_EDGE ? MAX_EDGE / longest : 1;
+      const width = Math.max(1, Math.round(bitmap.width * scale));
+      const height = Math.max(1, Math.round(bitmap.height * scale));
+      const canvas = new OffscreenCanvas(width, height);
+      canvas.getContext('2d').drawImage(bitmap, 0, 0, width, height);
+      bitmap.close();
+      const blob = await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.9 });
+      const base = (file.name || 'image').replace(/\.[^.]+$/, '');
+      return { name: `${base}.jpg`, bytes: new Uint8Array(await blob.arrayBuffer()) };
+    } catch (error) {
+      if (file.size <= MAX_UPLOAD_BYTES) {
+        return { name: file.name || 'image', bytes: new Uint8Array(await file.arrayBuffer()) };
+      }
+      throw error;
+    }
+  }
+
+  // Reads the chosen File inside the renderer, which holds the macOS NSOpenPanel
+  // sandbox grant, and streams chunks to the agent so TCC never blocks the file.
+  async function onFileChosen() {
     const file = fileInput.files?.[0];
     fileInput.value = '';
     if (!file) return;
-    let image = null;
-    try {
-      image = window.electronBridge?.getPathForFile?.(file) ?? null;
-    } catch {
-      // Handled below, the same as a build without this bridge call.
-    }
-    if (!image) {
-      notify('无法读取所选文件的路径');
+    if (typeof window.__codexRingsideSend !== 'function') {
+      notify('后台任务未连接');
       return;
     }
+    const serial = ++uploadSerial;
     setCropping(false);
     flush();
-    post({ source: 'image', image });
+    loading = true;
+    notice = null;
+    unreadNotice = false;
+    if (!panel.hidden) renderPanel();
+    let prepared;
+    try {
+      prepared = await prepareUploadFile(file);
+    } catch {
+      if (serial === uploadSerial) {
+        notify(file.size > MAX_UPLOAD_BYTES ? '图片文件过大，请选择 64 MB 以内的图片' : '无法读取所选图片');
+      }
+      return;
+    }
+    if (disposed || serial !== uploadSerial) return;
+    if (prepared.bytes.length === 0) {
+      notify('无法读取所选图片');
+      return;
+    }
+    const id = `${Date.now()}-${serial}`;
+    const total = Math.ceil(prepared.bytes.length / UPLOAD_CHUNK_BYTES);
+    for (let index = 0; index < total; index++) {
+      const slice = prepared.bytes.subarray(index * UPLOAD_CHUNK_BYTES, (index + 1) * UPLOAD_CHUNK_BYTES);
+      window.__codexRingsideSend(JSON.stringify({
+        upload: {
+          id,
+          name: prepared.name,
+          index,
+          chunk: bytesToBase64(slice),
+          done: index === total - 1
+        }
+      }));
+    }
   }
 
   function cropArea(original, width, height) {
@@ -685,9 +790,11 @@ function installCodexRingsideBackground() {
     if (returnFocus) anchor?.focus();
   }
 
-  function openPanel(target) {
+  function openPanel(target, section) {
+    panel.toggleAttribute('data-task-settings', section === 'tasks');
     anchor = target;
-    notice = null;
+    if (!unreadNotice) notice = null;
+    unreadNotice = false;
     panel.hidden = false;
     renderPanel();
     refreshTheme();
@@ -699,11 +806,12 @@ function installCodexRingsideBackground() {
     if (!style.isConnected) (document.head ?? root).appendChild(style);
     if (!backdrop.isConnected) document.body.appendChild(backdrop);
     if (!panel.isConnected) document.body.appendChild(panel);
+    watchNativeBackdrop();
     render();
   }
 
   const onPointerDown = event => {
-    if (!panel.contains(event.target) && !anchor?.contains(event.target)) closePanel();
+    if (!panel.contains(event.target) && !event.composedPath().includes(anchor)) closePanel();
   };
   const onKeyDown = event => {
     if (event.key !== 'Escape' || panel.hidden) return;
@@ -718,11 +826,25 @@ function installCodexRingsideBackground() {
   const endDrag = () => {
     drag = null;
   };
-  // Codex flips this class when the window loses its native glass, and the hint describes that.
-  const opaqueObserver = new MutationObserver(() => {
+  // Recent macOS builds change the native backdrop's inline opacity instead of the root class.
+  function renderNativeGlass() {
+    backdrop.toggleAttribute(OPAQUE, !hasNativeGlass());
     if (!panel.hidden) renderPanel();
+  }
+  const opaqueObserver = new MutationObserver(renderNativeGlass);
+  function watchNativeBackdrop() {
+    const next = document.querySelector(MAC_BACKDROP);
+    if (next === nativeBackdrop) return;
+    nativeBackdrop = next;
+    opaqueObserver.disconnect();
+    opaqueObserver.observe(root, { attributes: true, attributeFilter: ['class'] });
+    if (nativeBackdrop) opaqueObserver.observe(nativeBackdrop, { attributes: true, attributeFilter: ['style'] });
+    renderNativeGlass();
+  }
+  const pageObserver = new MutationObserver(records => {
+    if (records.some(({ target }) => target === document.body || target === root)) watchNativeBackdrop();
+    scheduleSweep();
   });
-  const pageObserver = new MutationObserver(scheduleSweep);
 
   fileInput.addEventListener('change', onFileChosen);
   frame.addEventListener('pointerdown', onFramePointerDown);
@@ -733,16 +855,18 @@ function installCodexRingsideBackground() {
   document.addEventListener('pointerdown', onPointerDown, true);
   document.addEventListener('keydown', onKeyDown);
   window.addEventListener('resize', onResize);
-  opaqueObserver.observe(root, { attributes: true, attributeFilter: ['class'] });
   pageObserver.observe(root, { childList: true, subtree: true });
 
   window[KEY] = {
     version: VERSION,
     place,
     notify,
-    togglePanel(target) {
-      if (panel.hidden) openPanel(target);
-      else closePanel({ returnFocus: true });
+    getTaskTabs: () => config.taskTabs,
+    setTaskTabs,
+    togglePanel(target, section) {
+      if (!panel.hidden) return closePanel({ returnFocus: true });
+      openPanel(target, section);
+      if (section === 'tasks') taskModes.buttons.get(config.taskTabs?.mode ?? 'active')?.focus();
     },
     state() {
       return { key: payload?.key ?? null, images: [...images.keys()] };
@@ -755,6 +879,7 @@ function installCodexRingsideBackground() {
       bitmap.close();
     },
     apply(next) {
+      loading = false;
       payload = next;
       if (!pending) config = next.config;
       const used = new Set([next.image, ...next.screens.map(screen => screen.image)]);
@@ -771,7 +896,7 @@ function installCodexRingsideBackground() {
         version: VERSION,
         source: config.source,
         applied: root.hasAttribute(ATTRIBUTE),
-        nativeGlass: !root.classList.contains('electron-opaque'),
+        nativeGlass: hasNativeGlass(),
         tracking: trackTimer !== null,
         error: payload?.error ?? null
       };

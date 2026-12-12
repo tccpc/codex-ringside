@@ -9,8 +9,10 @@ const run = promisify(execFile);
 
 const SIPS = '/usr/bin/sips';
 const MAX_EDGE = 3840;
+const MAX_IMAGE_BYTES = 64 * 1024 * 1024;
 const WALLPAPER_MS = 60000;
 const MIN_CROP = 0.05;
+const PICKED_PREFIX = 'picked-';
 
 const SOURCES = ['default', 'image', 'wallpaper', 'glass'];
 const LAYOUTS = ['cover', 'contain', 'stretch', 'center', 'tile'];
@@ -31,9 +33,14 @@ const NUMBERS = {
 // Everything that only makes sense for one picture, and so starts over with a new one.
 // y sits above centre: a tall photo in a wide window keeps its subject, usually in the upper part.
 const IMAGE_EDITS = { layout: 'cover', zoom: 100, x: 50, y: 30, crop: null, brightness: 100, contrast: 100, saturation: 100 };
-const CONFIG_KEYS = ['source', 'image', 'transparency', 'blur', ...Object.keys(IMAGE_EDITS)];
+const CONFIG_KEYS = ['taskTabs', 'source', 'image', 'transparency', 'blur', ...Object.keys(IMAGE_EDITS)];
 
 const text = value => (typeof value === 'string' && value ? value : null);
+
+function imageExtension(name) {
+  const ext = path.extname(typeof name === 'string' ? name : '').toLowerCase();
+  return /^\.[a-z0-9]{1,10}$/.test(ext) ? ext : '.img';
+}
 
 function normalizeCrop(raw) {
   const values = [raw?.x, raw?.y, raw?.w, raw?.h];
@@ -47,6 +54,15 @@ function normalizeCrop(raw) {
   return { x: round(x), y: round(y), w: round(w), h: round(h) };
 }
 
+// Keep personal project names and paths out of the preferences file.
+function normalizeTaskTabs(value) {
+  if (!['active', 'always', 'off'].includes(value?.mode)) return {};
+  const pinned = Array.isArray(value.pinned)
+    ? [...new Set(value.pinned.filter(id => typeof id === 'string' && /^[0-9a-f]{16}$/.test(id)))].slice(0, 512)
+    : [];
+  return { taskTabs: { mode: value.mode, pinned } };
+}
+
 function normalizeBackground(raw) {
   const image = text(raw?.image);
   const known = SOURCES.includes(raw?.source) && (raw.source !== 'image' || image);
@@ -55,6 +71,7 @@ function normalizeBackground(raw) {
     return [key, Number.isFinite(value) ? Math.round(Math.min(max, Math.max(min, value))) : fallback];
   }));
   return {
+    ...normalizeTaskTabs(raw?.taskTabs),
     source: known ? raw.source : 'default',
     image,
     ...numbers,
@@ -120,7 +137,7 @@ async function prepareImage(source, dir) {
     const name = crypto.createHash('sha256').update(`${source}\0${mtimeMs}\0${size}`).digest('hex').slice(0, 16);
     output = path.join(dir, `${name}.jpg`);
     if (fs.existsSync(output)) return output;
-    temp = `${output}.tmp`;
+    temp = `${output}.${process.pid}.tmp`;
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     // sips -Z also enlarges, and a small picture should stay small.
     const resize = Math.max(...await imageSize(source)) > MAX_EDGE ? ['-Z', String(MAX_EDGE)] : [];
@@ -143,6 +160,7 @@ class BackgroundStore {
   constructor({ root, readScreens: screens = async () => [], prepare = prepareImage, now = Date.now }) {
     this.file = path.join(root, 'background.json');
     this.dir = path.join(root, 'background');
+    this.userDir = path.join(root, 'user-images');
     this.readScreens = screens;
     this.prepare = prepare;
     this.now = now;
@@ -171,21 +189,80 @@ class BackgroundStore {
   // Prepares before saving, so a bad file never replaces a working background.
   async commit(changes) {
     const allowed = Object.fromEntries(Object.entries(changes ?? {}).filter(([key]) => CONFIG_KEYS.includes(key)));
-    const newImage = allowed.image && allowed.image !== this.config.image;
-    const config = normalizeBackground({ ...this.config, ...(newImage ? IMAGE_EDITS : {}), ...allowed });
+    if (text(allowed.image)) await this.prepare(allowed.image, this.dir);
+    // The CLI and the agent can both write while an image is being prepared.
+    const previous = this.read();
+    const newImage = allowed.image && allowed.image !== previous.image;
+    const config = normalizeBackground({ ...previous, ...(newImage ? IMAGE_EDITS : {}), ...allowed });
     if (allowed.source === 'image' && !config.image) throw new Error('请先选择图片');
     // A picture someone just chose has to show up, whatever the slider was left at.
-    const newSource = PICTURE_SOURCES.has(allowed.source) && allowed.source !== this.config.source;
+    const newSource = PICTURE_SOURCES.has(allowed.source) && allowed.source !== previous.source;
     if ((newImage || newSource) && allowed.transparency === undefined && config.transparency >= INVISIBLE_TRANSPARENCY) {
       config.transparency = NUMBERS.transparency[2];
     }
-    if (newImage) await this.prepare(config.image, this.dir);
-    const temp = `${this.file}.tmp`;
+    const temp = `${this.file}.${process.pid}.tmp`;
     fs.writeFileSync(temp, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
     fs.renameSync(temp, this.file);
     this.config = config;
     this.seen = this.stamp();
+    if (previous.image && previous.image !== config.image) this.removePreviousImage(previous.image);
     return config;
+  }
+
+  removePreviousImage(file) {
+    // Another importer may already have staged its own picture in this directory.
+    if (path.dirname(file) !== this.userDir || !/^picked-[0-9a-f]{16}\.[a-z0-9]{1,10}$/.test(path.basename(file))) return;
+    try {
+      fs.unlinkSync(file);
+    } catch {
+      // Cleanup is best effort. The new configuration is already committed.
+    }
+  }
+
+  // Stores panel/CLI pictures inside Application Support so the background launchd
+  // agent never depends on TCC access to Desktop, Documents or Downloads.
+  async saveImage(bytes, name, changes = {}) {
+    const label = path.basename(text(name) ?? '所选图片');
+    if (!Buffer.isBuffer(bytes) || bytes.length === 0 || bytes.length > MAX_IMAGE_BYTES) {
+      throw new Error(bytes?.length > MAX_IMAGE_BYTES ? '图片文件过大，请选择 64 MB 以内的图片' : `无法读取图片：${label}`);
+    }
+    const hash = crypto.createHash('sha256').update(bytes).digest('hex').slice(0, 16);
+    const target = path.join(this.userDir, `${PICKED_PREFIX}${hash}${imageExtension(label)}`);
+    const existed = fs.existsSync(target);
+    let temp = null;
+    try {
+      if (!existed) {
+        fs.mkdirSync(this.userDir, { recursive: true, mode: 0o700 });
+        temp = `${target}.${process.pid}.tmp`;
+        fs.writeFileSync(temp, bytes, { mode: 0o600 });
+        fs.renameSync(temp, target);
+        temp = null;
+      }
+      return await this.commit({ ...changes, source: changes.source ?? 'image', image: target });
+    } catch {
+      if (!existed && this.read().image !== target) fs.rmSync(target, { force: true });
+      throw new Error(`无法读取图片：${label}`);
+    } finally {
+      if (temp) fs.rmSync(temp, { force: true });
+    }
+  }
+
+  async importImageFile(source, changes = {}) {
+    let bytes;
+    try {
+      const { size } = fs.statSync(source);
+      if (size <= 0) throw new Error('empty');
+      if (size > MAX_IMAGE_BYTES) throw new Error('图片文件过大，请选择 64 MB 以内的图片');
+      bytes = fs.readFileSync(source);
+    } catch (error) {
+      if (error?.message?.includes('64 MB')) throw error;
+      throw new Error(`无法读取图片：${source}`);
+    }
+    try {
+      return await this.saveImage(bytes, source, changes);
+    } catch {
+      throw new Error(`无法读取图片：${source}`);
+    }
   }
 
   async build() {
@@ -232,7 +309,7 @@ class BackgroundStore {
     }
     const keep = new Set(Object.keys(files).map(id => `${id}.jpg`));
     for (const name of names) {
-      if (!keep.has(name)) fs.rmSync(path.join(this.dir, name), { force: true });
+      if (name.endsWith('.jpg') && !keep.has(name)) fs.rmSync(path.join(this.dir, name), { force: true });
     }
   }
 
@@ -258,4 +335,47 @@ class BackgroundStore {
   }
 }
 
-module.exports = { BackgroundStore, IMAGE_EDITS, normalizeBackground, parseBackgroundArgs, prepareImage, readScreens };
+function createPanelReceiver(store) {
+  let upload = null;
+  return async message => {
+    const packet = message?.upload;
+    if (!packet || typeof packet !== 'object') {
+      await store.commit(message);
+      return true;
+    }
+    const { id, name, index, chunk, done } = packet;
+    if (typeof id !== 'string' || !id || !Number.isInteger(index) || index < 0 || typeof chunk !== 'string') {
+      upload = null;
+      throw new Error('图片上传数据无效');
+    }
+    if (index === 0) {
+      upload = { id, name, nextIndex: 0, size: 0, parts: [] };
+    } else if (!upload || upload.id !== id || upload.nextIndex !== index) {
+      return false;
+    }
+    const part = Buffer.from(chunk, 'base64');
+    upload.size += part.length;
+    upload.nextIndex = index + 1;
+    if (upload.size > MAX_IMAGE_BYTES) {
+      upload = null;
+      throw new Error('图片文件过大，请选择 64 MB 以内的图片');
+    }
+    upload.parts.push(part);
+    if (!done) return false;
+    const finished = upload;
+    upload = null;
+    await store.saveImage(Buffer.concat(finished.parts), finished.name);
+    return true;
+  };
+}
+
+module.exports = {
+  BackgroundStore,
+  IMAGE_EDITS,
+  MAX_IMAGE_BYTES,
+  createPanelReceiver,
+  normalizeBackground,
+  parseBackgroundArgs,
+  prepareImage,
+  readScreens
+};

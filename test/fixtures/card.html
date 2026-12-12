@@ -139,7 +139,25 @@
       screens: source === 'wallpaper' || source === 'glass' ? [{ x: 0, y: 0, width: screen.width, height: screen.height, image: 'wall' }] : []
     });
   };
-  window.__codexRingsideSend = text => window.setBackground(JSON.parse(text));
+  const uploads = new Map();
+  window.__codexRingsideSend = async text => {
+    const message = JSON.parse(text);
+    if (!message.upload) return window.setBackground(message);
+    const { id, name, index, chunk, done } = message.upload;
+    if (index === 0) uploads.set(id, []);
+    const parts = uploads.get(id);
+    if (!parts) return;
+    parts.push(atob(chunk));
+    if (!done) return;
+    uploads.delete(id);
+    const imageId = `upload-${id}`;
+    pictures[imageId] = btoa(parts.join(''));
+    background = { ...background, source: 'image', image: name };
+    await window.__codexRingsideBackground.addImage(imageId, pictures[imageId]);
+    window.__codexRingsideBackground.apply({
+      key: `${imageId}:${JSON.stringify(background)}`, config: background, error: null, image: imageId, screens: []
+    });
+  };
   for (const source of ['default', 'image', 'wallpaper', 'glass']) {
     const button = document.createElement('button');
     button.textContent = source;

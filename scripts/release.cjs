@@ -44,7 +44,7 @@ function pack() {
 
 ${changes}
 
-Unofficial macOS add-on for usage rings and custom backgrounds in the Codex sidebar.
+Unofficial macOS add-on for project-based task tabs, usage rings and custom backgrounds in Codex.
 
 One-command install for macOS 13+ (Apple Silicon and Intel). Includes private Node ${require('./node-runtime.json').version} and a precompiled helper; no Node, npm, Homebrew or Xcode tools need to be installed by the user. Requires a compatible signed-in desktop app.
 

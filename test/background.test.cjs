@@ -4,7 +4,13 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { afterEach, test } = require('node:test');
-const { BackgroundStore, IMAGE_EDITS, normalizeBackground, parseBackgroundArgs } = require('../src/background.cjs');
+const {
+  BackgroundStore,
+  IMAGE_EDITS,
+  createPanelReceiver,
+  normalizeBackground,
+  parseBackgroundArgs
+} = require('../src/background.cjs');
 
 const roots = [];
 afterEach(() => {
@@ -286,4 +292,130 @@ test('refresh picks up a file written by the CLI', async () => {
   fs.utimesSync(cli.file, new Date(), new Date(Date.now() + 5000));
   const { payload } = await store.refresh();
   assert.equal(payload.config.transparency, 11);
+});
+
+test('uploaded pictures live inside user-images, clean up old picks and keep seeded defaults', async () => {
+  const { root, store } = harness();
+  fs.mkdirSync(store.userDir, { recursive: true });
+  const seeded = path.join(store.userDir, 'default-background.png');
+  fs.writeFileSync(seeded, 'seed');
+
+  const first = await store.saveImage(Buffer.from('first-image-bytes'), 'wallhaven-one.PNG');
+  assert.equal(first.source, 'image');
+  assert.equal(path.dirname(first.image), store.userDir);
+  assert.match(path.basename(first.image), /^picked-[0-9a-f]{16}\.png$/);
+  assert.equal(fs.existsSync(first.image), true);
+
+  await store.commit({ zoom: 180 });
+  const same = await store.saveImage(Buffer.from('first-image-bytes'), 'wallhaven-one.png');
+  assert.equal(same.image, first.image);
+  assert.equal(same.zoom, 180);
+
+  const second = await store.saveImage(Buffer.from('second-image-bytes'), 'photo.webp');
+  assert.notEqual(second.image, first.image);
+  assert.equal(second.zoom, 100);
+  assert.equal(fs.existsSync(first.image), false);
+  assert.equal(fs.existsSync(second.image), true);
+  assert.equal(fs.existsSync(seeded), true);
+});
+
+test('a stale panel edit keeps the picture most recently imported by the CLI', async () => {
+  const { root, store } = harness();
+  const first = await store.saveImage(Buffer.from('first'), 'one.png');
+  const cli = new BackgroundStore({ root, prepare: store.prepare });
+  const second = await cli.saveImage(Buffer.from('second'), 'two.jpg', { zoom: 130 });
+  assert.equal(store.config.image, first.image);
+  await store.commit({ taskTabs: { mode: 'always' } });
+  assert.equal(store.read().image, second.image);
+  assert.equal(store.config.zoom, 130);
+  assert.equal(fs.readFileSync(second.image, 'utf8'), 'second');
+});
+
+test('a panel edit during image preparation preserves the import and survives its commit', async () => {
+  const { root, store } = harness();
+  await store.saveImage(Buffer.from('old'), 'old.png');
+  const other = path.join(store.userDir, 'picked-vacation.png');
+  fs.writeFileSync(other, 'unrelated');
+  const cli = new BackgroundStore({ root, prepare: async (source, dir) => {
+    const temp = path.join(dir, 'new.jpg.123.tmp');
+    fs.writeFileSync(temp, 'converting');
+    await store.commit({ blur: 15 });
+    await store.rebuild();
+    assert.equal(fs.readFileSync(temp, 'utf8'), 'converting');
+    assert.equal(fs.readFileSync(source, 'utf8'), 'new');
+    return store.prepare(source, dir);
+  } });
+  const config = await cli.saveImage(Buffer.from('new'), 'new.png');
+  assert.equal(config.blur, 15);
+  assert.equal(fs.readFileSync(other, 'utf8'), 'unrelated');
+});
+
+test('a cleanup failure cannot roll back or delete the newly saved picture', async () => {
+  const { store } = harness();
+  const old = await store.saveImage(Buffer.from('old'), 'old.png');
+  fs.unlinkSync(old.image);
+  fs.mkdirSync(old.image);
+  const next = await store.saveImage(Buffer.from('new'), 'new.png');
+  assert.equal(store.read().image, next.image);
+  assert.equal(fs.readFileSync(next.image, 'utf8'), 'new');
+  assert.equal(fs.statSync(old.image).isDirectory(), true);
+});
+
+test('a broken uploaded picture removes its staged file and preserves the active background', async () => {
+  const { store } = harness({
+    prepare: async (source, dir) => {
+      const content = fs.existsSync(source) ? fs.readFileSync(source, 'utf8') : source;
+      if (content.includes('corrupt')) throw new Error(`无法读取图片：${source}`);
+      fs.mkdirSync(dir, { recursive: true });
+      const file = path.join(dir, `${path.basename(source)}.jpg`);
+      fs.writeFileSync(file, content);
+      return file;
+    }
+  });
+  const good = await store.saveImage(Buffer.from('valid-bytes'), 'good.png');
+  await assert.rejects(store.saveImage(Buffer.from('corrupt-bytes'), '/Users/test/Documents/bad.png'), /无法读取图片：bad\.png/);
+  assert.equal(store.config.image, good.image);
+  assert.deepEqual(fs.readdirSync(store.userDir), [path.basename(good.image)]);
+});
+
+test('CLI file import copies an external image into user-images with requested adjustments', async () => {
+  const { root, store } = harness();
+  const external = path.join(root, 'external-photo.jpg');
+  fs.writeFileSync(external, 'jpeg-bytes');
+  const config = await store.importImageFile(external, { source: 'image', image: external, transparency: 30, zoom: 125 });
+  assert.equal(path.dirname(config.image), store.userDir);
+  assert.equal(config.transparency, 30);
+  assert.equal(config.zoom, 125);
+  fs.rmSync(external);
+  const { payload } = await store.rebuild();
+  assert.equal(payload.error, null);
+  assert.ok(payload.image);
+});
+
+test('panel receiver reassembles multi-chunk uploads and ignores orphaned chunks', async () => {
+  const { store } = harness();
+  const receive = createPanelReceiver(store);
+  const partA = Buffer.from('hello-picture-');
+  const partB = Buffer.from('world-bytes');
+
+  assert.equal(await receive({ upload: { id: 'orphan', name: 'x.png', index: 1, chunk: partA.toString('base64'), done: true } }), false);
+  assert.equal(await receive({ upload: { id: 'u1', name: 'pic.png', index: 0, chunk: partA.toString('base64'), done: false } }), false);
+  assert.equal(await receive({ upload: { id: 'u1', name: 'pic.png', index: 1, chunk: partB.toString('base64'), done: true } }), true);
+  assert.equal(store.config.source, 'image');
+  assert.deepEqual(fs.readFileSync(store.config.image), Buffer.concat([partA, partB]));
+});
+
+test('task tab preferences survive background changes without storing project or task text', async () => {
+  const { store, root } = harness();
+  const receive = createPanelReceiver(store);
+  const key = '40c00daa32ee092f';
+  await store.commit({ source: 'glass', transparency: 37 });
+  await receive({ taskTabs: { mode: 'active', pinned: [key, '/private/app', key, 1], title: 'task title' } });
+  assert.equal(store.config.source, 'glass');
+  assert.equal(store.config.transparency, 37);
+  await store.commit({ source: 'default' });
+  const reopened = new BackgroundStore({ root });
+  assert.deepEqual(reopened.config.taskTabs, { mode: 'active', pinned: [key] });
+  assert.equal(normalizeBackground({ taskTabs: { mode: 'other' } }).taskTabs, undefined);
+  assert.equal(normalizeBackground({ taskTabs: { mode: 'off' } }).taskTabs.mode, 'off');
 });

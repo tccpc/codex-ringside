@@ -1,6 +1,6 @@
 // Runs inside the Codex renderer. Must stay self-contained: cdp.cjs injects this file as text.
 function installCodexRingsideCard() {
-  const VERSION = 17;
+  const VERSION = 18;
   const KEY = '__codexRingsideCard';
   const STALE_AFTER_MS = 150000;
   const TICKS = 30;
@@ -121,7 +121,7 @@ function installCodexRingsideCard() {
   `;
 
   let value = { rings: [], message: '正在读取 Codex 剩余额度', note: null, stale: false, updatedAt: null };
-  let rail = null;
+  let container = null;
   let nativeTrigger = null;
   let eventTarget = null;
   let placementTimer = null;
@@ -396,13 +396,18 @@ function installCodexRingsideCard() {
     if (disposed || !document.body) return;
     if (!style.isConnected) (document.head ?? document.documentElement).appendChild(style);
     if (!tooltip.isConnected) document.body.appendChild(tooltip);
-    const nextRail = [...document.querySelectorAll('nav[data-app-navigation-rail]')].find(visible) ?? null;
-    if (rail !== nextRail) {
-      if (rail) resizeObserver.unobserve(rail);
-      rail = nextRail;
-      if (rail) resizeObserver.observe(rail);
+    const rail = [...document.querySelectorAll('nav[data-app-navigation-rail]')].find(visible) ?? null;
+    const railTrigger = findNativeTrigger(rail);
+    // In the wide sidebar the native button lives in a footer outside the navigation element.
+    const sidebar = railTrigger ? null : [...document.querySelectorAll('[data-sidebar-navigation-root]')].find(visible) ?? null;
+    const sidebarTrigger = findNativeTrigger(sidebar);
+    const nextContainer = sidebarTrigger ? sidebar : rail;
+    if (container !== nextContainer) {
+      if (container) resizeObserver.unobserve(container);
+      container = nextContainer;
+      if (container) resizeObserver.observe(container);
     }
-    const nextTrigger = findNativeTrigger(rail);
+    const nextTrigger = railTrigger ?? sidebarTrigger;
     if (nativeTrigger !== nextTrigger) {
       nativeTrigger?.removeAttribute('data-codex-ringside-host');
       nativeTrigger = nextTrigger;
@@ -485,7 +490,7 @@ function installCodexRingsideCard() {
     status() {
       return {
         version: VERSION,
-        placed: rail?.contains(card) === true && !card.hidden && visible(card),
+        placed: container?.contains(card) === true && !card.hidden && visible(card),
         replacesNative: nativeTrigger?.contains(card) === true,
         credits: value.credits ?? null,
         plan: value.plan ?? null,

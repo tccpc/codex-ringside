@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
 const { chromium } = require('playwright');
+const { normalizeBackground } = require('../src/background.cjs');
 
 let browser, server, page, origin;
 before(async () => {
@@ -29,7 +30,8 @@ after(async () => {
 beforeEach(async () => {
   page = await browser.newPage({ viewport: { width: 900, height: 700 } });
   await page.goto(`${origin}/test/fixtures/card.html`);
-  await page.waitForFunction(() => window.__codexRingsideCard?.status().replacesNative);
+  await page.waitForFunction(() => window.__codexRingsideCard?.status().replacesNative
+    && window.__codexRingsideBackground?.state().key);
 });
 afterEach(async () => { await page?.close(); });
 
@@ -149,6 +151,30 @@ test('localized usage indicator is recognized without replacing the profile menu
   assert.equal(await page.locator('#profile').getAttribute('data-codex-ringside-host'), null);
 });
 
+test('a wide sidebar without a navigation rail keeps the usage button and background settings', async () => {
+  await page.evaluate(() => {
+    const rail = document.querySelector('nav[data-app-navigation-rail]');
+    const footer = rail.querySelector('.footer');
+    const sidebar = document.querySelector('[data-sidebar-navigation-root]');
+    sidebar.replaceChildren(document.createElement('nav'), footer);
+    footer.insertAdjacentHTML('afterbegin', '<button id="profile" aria-label="Profile" aria-haspopup="menu">Profile</button>');
+    rail.remove();
+  });
+  await page.waitForFunction(() => window.__codexRingsideCard.status().placed, null, { timeout: 2000 });
+  const usage = page.locator('#native-usage');
+  assert.equal((await status()).replacesNative, true);
+  assert.equal(await usage.locator('#codex-ringside-card').count(), 1);
+  assert.equal(await page.locator('#profile').getAttribute('data-codex-ringside-host'), null);
+
+  await usage.click();
+  assert.equal(await page.locator('#codex-ringside-panel').isVisible(), true);
+  assert.equal(await page.evaluate(() => window.nativeOpens), 0);
+  await page.keyboard.press('Escape');
+  await hover();
+  await page.locator('#codex-ringside-tooltip').getByRole('button', { name: '用量菜单' }).click();
+  assert.equal(await page.locator('#native-menu').isVisible(), true);
+});
+
 test('repeated injection is idempotent; destruction restores the original icon and native handlers', async () => {
   await page.evaluate(() => { installCodexRingsideCard(); installCodexRingsideCard(); });
   assert.equal((await status()).cardCount, 1);
@@ -193,4 +219,329 @@ test('tooltip fits a small viewport in both themes and Escape returns keyboard f
     assert.equal(await page.locator('#codex-ringside-tooltip').isVisible(), false);
     assert.equal(await page.evaluate(() => document.activeElement.id), 'native-usage');
   }
+});
+
+test('the macOS shell and opaque window layers stay behind custom backgrounds', async () => {
+  const shell = page.locator('body > [data-app-shell-page-surface]');
+  const backing = page.locator('[data-app-shell-surface-backing]');
+  const picture = page.locator('.ringside-backdrop-image');
+  await shell.evaluate(node => {
+    node.style.backgroundImage = 'linear-gradient(#222, #222)';
+    node.insertAdjacentHTML('afterbegin', '<div data-app-shell-surface-backing style="position:absolute; inset:0 0 0 212px; pointer-events:none; background:#222"></div>');
+  });
+  await page.addStyleTag({ content: '.macos-window-backdrop { position: fixed; inset: 0; z-index: -1; background: #222; }' });
+  await page.evaluate(() => {
+    const nativeBackdrop = document.createElement('div');
+    nativeBackdrop.className = 'macos-window-backdrop';
+    nativeBackdrop.style.opacity = '0';
+    document.body.append(nativeBackdrop);
+  });
+  const nativeBackdrop = page.locator('.macos-window-backdrop');
+  const background = () => page.evaluate(() => window.__codexRingsideBackground.status());
+
+  await page.evaluate(() => window.setBackground({ source: 'image', image: 'fixture.png' }));
+  assert.equal((await background()).applied, true);
+  assert.equal(await backing.evaluate(node => getComputedStyle(node).backgroundColor), 'rgba(0, 0, 0, 0)');
+  assert.equal(await shell.evaluate(node => getComputedStyle(node).backgroundImage), 'none');
+  assert.equal(await picture.isVisible(), true);
+
+  await page.evaluate(() => window.setBackground({ source: 'glass' }));
+  assert.equal((await background()).nativeGlass, true);
+  assert.equal(await picture.isVisible(), false);
+  await page.locator('#native-usage').click();
+  assert.match(await page.locator('.ringside-hint').innerText(), /实时透出/);
+
+  await nativeBackdrop.evaluate(node => { node.style.opacity = '1'; });
+  await page.waitForFunction(() => !window.__codexRingsideBackground.status().nativeGlass);
+  assert.equal(await picture.isVisible(), true);
+  assert.match(await page.locator('.ringside-hint').innerText(), /暂用模糊壁纸/);
+  assert.equal(await page.locator('.ringside-backdrop-base').evaluate(node => getComputedStyle(node).opacity), '1');
+  assert.equal(await nativeBackdrop.evaluate(node => getComputedStyle(node).zIndex), '-2');
+  await page.evaluate(() => window.setBackground({ source: 'wallpaper' }));
+  assert.equal((await background()).applied, true);
+  assert.match(await picture.evaluate(node => getComputedStyle(node).backgroundImage), /^url\(/);
+  await page.evaluate(() => window.setBackground({ source: 'glass' }));
+
+  await nativeBackdrop.evaluate(node => {
+    const replacement = node.cloneNode();
+    replacement.style.opacity = '0';
+    node.replaceWith(replacement);
+  });
+  await page.waitForFunction(() => window.__codexRingsideBackground.status().nativeGlass);
+  assert.equal(await picture.isVisible(), false);
+  await page.evaluate(() => document.documentElement.classList.add('electron-opaque'));
+  assert.equal((await background()).nativeGlass, false);
+  await picture.waitFor({ state: 'visible' });
+
+  await page.evaluate(() => window.setBackground({ source: 'default' }));
+  assert.equal((await background()).applied, false);
+  assert.equal(await backing.evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(34, 34, 34)');
+  assert.match(await shell.evaluate(node => getComputedStyle(node).backgroundImage), /^linear-gradient/);
+  assert.equal(await nativeBackdrop.evaluate(node => getComputedStyle(node).zIndex), '-1');
+});
+
+test('the background panel can replace a missing saved image and switch images without electronBridge', async () => {
+  await page.evaluate(() => { delete window.electronBridge; });
+  await page.evaluate(config => window.__codexRingsideBackground.apply({
+    key: 'missing', config, image: null, screens: [], error: '无法读取图片'
+  }), normalizeBackground({ source: 'image', image: '/missing.png' }));
+  await page.locator('#native-usage').click();
+  const panel = page.locator('#codex-ringside-panel');
+  assert.equal(await panel.getByText('无法读取图片').isVisible(), true);
+  const [chooser] = await Promise.all([
+    page.waitForEvent('filechooser', { timeout: 2000 }),
+    panel.getByRole('button', { name: '选择图片' }).click({ timeout: 2000 })
+  ]);
+  await chooser.setFiles(path.join(__dirname, '../src/presets/wallpaper.png'));
+  await page.waitForFunction(() => window.__codexRingsideBackground.status().applied);
+  assert.equal(await panel.getByRole('button', { name: '更换图片' }).isVisible(), true);
+
+  await page.keyboard.press('Escape');
+  assert.equal(await panel.isVisible(), false);
+  await page.evaluate(() => window.__codexRingsideBackground.notify('无法读取图片：bad.png'));
+  await page.locator('#native-usage').click();
+  assert.equal(await panel.getByText('无法读取图片：bad.png').isVisible(), true);
+});
+
+const { buildBootstrapScript } = require('../src/cdp.cjs');
+const tabs = () => page.locator('#ringside-task-tabs');
+const tabStatus = () => page.evaluate(() => window.__ringsideTaskTabs.status());
+async function mountTasks() {
+  page.setDefaultTimeout(3500);
+  await page.evaluate(() => {
+    const sidebar = document.querySelector('[data-sidebar-navigation-root]');
+    const shell = document.querySelector('[data-app-shell-page-surface]');
+    shell.style.cssText = '--codex-window-zoom: 1.1; zoom: var(--codex-window-zoom); height: calc(100svh / var(--codex-window-zoom))';
+    const row = (id, state, label) => `<div data-app-action-sidebar-thread-row data-app-action-sidebar-thread-id="${id}"
+      data-app-action-sidebar-thread-active="${id === 'run'}" data-sidebar-indicator="${state}">
+      <button data-interactive-row-button><span data-thread-title>${label}</span></button></div>`;
+    sidebar.innerHTML = `
+      <div id="recent">${row('run', 'working', '修复登录流程')}</div>
+      <div data-app-action-sidebar-project-row data-app-action-sidebar-project-id="private-a"
+        data-app-action-sidebar-project-label="移动端" data-sidebar-project-mode="codex" data-sidebar-project-destination="local">
+        <button type="button" aria-haspopup="menu" aria-label="移动端 的项目操作"></button>
+        <button type="button" aria-label="在 移动端 中开始新聊天"></button>
+      </div>
+      <div inert data-app-action-sidebar-project-list-id="private-a">
+        ${row('run', 'working', '修复登录流程')}${row('result', 'unread', '验收动效')}
+        ${row('schedule', 'scheduled', '未来的任务')}${row('past', 'idle', '已读')}
+      </div>
+      <div data-app-action-sidebar-project-row data-app-action-sidebar-project-id="b" data-app-action-sidebar-project-label="网站"
+        data-sidebar-project-mode="codex" data-sidebar-project-destination="local">
+        <button type="button" aria-label="Start new chat in 网站"></button>
+      </div>
+      <div data-app-action-sidebar-project-list-id="b">
+        ${row('ask', 'input', '确认文案')}${row('approve', 'approval', '发布预览')}
+      </div>
+      <div data-app-action-sidebar-project-row data-app-action-sidebar-project-id="c" data-app-action-sidebar-project-label="空项目"></div>`;
+    window.visits = [];
+    sidebar.addEventListener('click', event => {
+      const project = event.target.closest('[data-app-action-sidebar-project-row]');
+      if (project) window.visits.push([project.dataset.appActionSidebarProjectId, event.target.getAttribute('aria-label')]);
+      const row = event.target.closest('[data-app-action-sidebar-thread-row]');
+      if (!row) return;
+      window.visits.push([row.dataset.appActionSidebarThreadId, !!row.closest('#recent')]);
+      if (row.dataset.sidebarIndicator === 'unread') row.removeAttribute('data-sidebar-indicator');
+    });
+  });
+  await page.evaluate(buildBootstrapScript());
+}
+
+test('task tabs group unique running and review rows across recents and collapsed projects', async () => {
+  await mountTasks();
+  await page.evaluate(buildBootstrapScript());
+  assert.equal(await tabs().count(), 1);
+  assert.deepEqual(await tabStatus(), { mode: 'active', visible: true, groups: 2, tasks: 4, failed: false });
+  assert.equal(await tabs().locator('[aria-current=page]').innerText(), '修复登录流程');
+  assert.deepEqual(await tabs().locator('.group').first().locator('.task').allInnerTexts(), ['修复登录流程', '验收动效']);
+  assert.equal(await tabs().locator('[data-state=input]').innerText(), '确认文案');
+  assert.equal(await tabs().locator('[data-state=approval]').innerText(), '发布预览');
+  await tabs().getByRole('button', { name: /运行中/ }).click();
+  await tabs().getByRole('button', { name: /待验收/ }).click();
+  await tabs().locator('[data-state=review]').waitFor({ state: 'detached', timeout: 2500 });
+  assert.deepEqual(await page.evaluate(() => window.visits), [['run', true], ['result', false]]);
+  const box = await tabs().boundingBox();
+  assert.equal(box.y + box.height, 700);
+  assert.equal(box.width, 900);
+  const shell = page.locator('[data-app-shell-page-surface]');
+  assert.ok(Math.abs((await shell.boundingBox()).height - box.y) < 1);
+  await page.evaluate(() => window.__ringsideTaskTabs.destroy());
+  assert.ok(Math.abs((await shell.boundingBox()).height - 700) < 1);
+  assert.equal(await page.locator('#ringside-task-tabs, #ringside-task-layout').count(), 0);
+});
+
+test('project pins, display modes and layout survive refresh and reset when the last task disappears', async () => {
+  await mountTasks();
+  const settings = tabs().getByRole('button', { name: '底部任务栏设置' });
+  await settings.click();
+  const panel = page.locator('#codex-ringside-panel');
+  await panel.getByRole('radio', { name: '项目常显' }).click();
+  assert.equal((await tabStatus()).groups, 3);
+  await settings.click();
+  assert.equal(await panel.isVisible(), false);
+  await tabs().locator('.project').filter({ hasText: '移动端' }).click({ button: 'right' });
+  await tabs().getByRole('menuitem', { name: '固定到底栏' }).click();
+  const config = await page.evaluate(() => window.__codexRingsideBackground.getTaskTabs());
+  assert.match(config.pinned[0], /^[a-f0-9]{16}$/);
+  assert.ok(!JSON.stringify(config).includes('private-a'));
+  await settings.click();
+  await panel.getByRole('radio', { name: '仅有任务时' }).click();
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => {
+    document.querySelectorAll('[data-sidebar-indicator]').forEach(row => row.removeAttribute('data-sidebar-indicator'));
+    window.__ringsideTaskTabs.destroy();
+  });
+  await page.evaluate(buildBootstrapScript());
+  assert.deepEqual(await tabStatus(), { mode: 'active', visible: true, groups: 1, tasks: 0, failed: false });
+  await tabs().locator('.pinned .project').click({ button: 'right' });
+  await tabs().getByRole('menuitem', { name: '取消固定' }).click();
+  assert.deepEqual(await page.evaluate(() => window.visits), []);
+  assert.equal(await tabs().isVisible(), false);
+  await page.locator('#native-usage').click();
+  await panel.getByRole('radio', { name: '项目常显' }).click();
+  assert.equal(await tabs().isVisible(), true);
+  await panel.getByRole('radio', { name: '关闭标签栏' }).click();
+  assert.equal(await tabs().isVisible(), false);
+  assert.equal((await tabStatus()).mode, 'off');
+});
+
+test('a narrow task strip scrolls and supports keyboard navigation without changing chats on focus', async () => {
+  await page.setViewportSize({ width: 350, height: 560 });
+  await mountTasks();
+  await tabs().getByRole('button', { name: '向右滚动' }).click();
+  assert.ok(await tabs().locator('.regular .track').evaluate(el => el.scrollLeft > 0));
+  await tabs().locator('.task').first().focus();
+  await page.keyboard.press('End');
+  assert.deepEqual(await page.evaluate(() => window.visits), []);
+  await page.keyboard.press('Enter');
+  assert.deepEqual(await page.evaluate(() => window.visits), [['approve', false]]);
+  await page.setViewportSize({ width: 1300, height: 560 });
+  await tabs().getByRole('button', { name: '向左滚动' }).waitFor({ state: 'hidden' });
+});
+
+test('left click creates a project chat, right click offers pinning and never starts a chat by itself', async () => {
+  await mountTasks();
+  const projects = tabs().locator('.project');
+  const mobile = projects.filter({ hasText: '移动端' });
+  const web = projects.filter({ hasText: '网站' });
+  const menu = tabs().getByRole('menu');
+  await mobile.click();
+  await web.click();
+  assert.deepEqual(await page.evaluate(() => window.visits), [
+    ['private-a', '在 移动端 中开始新聊天'], ['b', 'Start new chat in 网站']
+  ]);
+  assert.equal(await tabs().locator('.pinned .project').count(), 0);
+  await web.click({ button: 'right' });
+  const rect = await menu.boundingBox();
+  assert.ok(rect.x >= 0 && rect.x + rect.width <= 900 && rect.y + rect.height < 662);
+  await page.keyboard.press('Escape');
+  assert.equal(await menu.isVisible(), false);
+  await page.keyboard.press('Shift+F10');
+  await menu.getByRole('menuitem', { name: '新建任务' }).click();
+  assert.deepEqual(await page.evaluate(() => window.visits.slice(2)), [['b', 'Start new chat in 网站']]);
+  await web.click({ button: 'right' });
+  await menu.getByRole('menuitem', { name: '固定到底栏' }).click();
+  assert.equal(await tabs().locator('.pinned .project').innerText(), '网站');
+  await web.click();
+  assert.equal(await tabs().locator('.pinned .project').innerText(), '网站');
+  await web.click({ button: 'right' });
+  await page.mouse.click(400, 200);
+  assert.equal(await menu.isVisible(), false);
+  assert.deepEqual(await page.evaluate(() => window.visits.slice(3)), [['b', 'Start new chat in 网站']]);
+});
+
+test('disabled new chat actions never open another project, and still allow pinning', async () => {
+  await mountTasks();
+  const mobile = tabs().locator('.project').filter({ hasText: '移动端' });
+  await page.locator('button[aria-label="在 移动端 中开始新聊天"]').evaluate(el => { el.disabled = true; });
+  await page.evaluate(buildBootstrapScript());
+  await mobile.click();
+  assert.equal(await tabs().getByRole('menuitem', { name: '新建任务' }).isDisabled(), true);
+  await tabs().getByRole('menuitem', { name: '固定到底栏' }).click();
+  assert.deepEqual(await page.evaluate(() => window.visits), []);
+  assert.equal(await tabs().locator('.pinned .project').innerText(), '移动端');
+});
+
+test('sidebar right click pins an empty project without changing native Pin or the project itself', async () => {
+  await mountTasks();
+  await page.evaluate(() => {
+    const header = document.querySelector('[data-app-action-sidebar-project-id="c"]');
+    header.textContent = '空项目';
+    const original = Object.freeze([
+      { id: 'pin-project', onSelect: () => window.visits.push('native-pin') },
+      { id: 'edit-project' }
+    ]);
+    const owner = { prepareContextMenu() {}, getContextMenuItems: () => original };
+    window.originalGetter = owner.getContextMenuItems;
+    window.nativeOwner = owner;
+    header.__reactFiber$fixture = {
+      memoizedProps: { group: { projectId: 'c' } },
+      memoizedState: { memoizedState: { current: owner } }
+    };
+    header.addEventListener('contextmenu', async event => {
+      event.preventDefault();
+      await owner.prepareContextMenu();
+      window.menuModel = owner.getContextMenuItems();
+    });
+  });
+  const open = () => page.locator('[data-app-action-sidebar-project-id="c"]').click({ button: 'right' });
+  const label = () => page.evaluate(() => window.menuModel[1].message.defaultMessage);
+  const choose = () => page.evaluate(() => window.menuModel[1].onSelect());
+  assert.equal((await tabStatus()).groups, 2);
+  await open();
+  assert.deepEqual(await page.evaluate(() => window.menuModel.map(item => item.id)),
+    ['pin-project', 'ringside-bottom-pin', 'edit-project']);
+  assert.equal(await label(), '固定到底栏');
+  assert.equal(await page.evaluate(() => window.originalGetter === window.nativeOwner.getContextMenuItems), true);
+  await choose();
+  assert.equal(await tabs().locator('.pinned .project').innerText(), '空项目');
+  await open();
+  assert.equal(await label(), '取消底栏固定');
+  await choose();
+  assert.equal((await tabStatus()).groups, 2);
+  assert.deepEqual(await page.evaluate(() => window.visits), []);
+  await page.evaluate(() => window.menuModel[0].onSelect());
+  assert.deepEqual(await page.evaluate(() => window.visits), ['native-pin']);
+  await page.evaluate(() => window.__ringsideTaskTabs.destroy());
+  await open();
+  assert.equal(await page.evaluate(() => window.menuModel.length), 2);
+});
+
+test('project clicks locate the correct sidebar header after remount and leave the draft focused', async () => {
+  await mountTasks();
+  await page.evaluate(() => {
+    const sidebar = document.querySelector('[data-sidebar-navigation-root]');
+    sidebar.setAttribute('data-app-action-sidebar-scroll', '');
+    sidebar.style.cssText = 'overflow:auto;height:235px';
+    const header = sidebar.querySelector('[data-app-action-sidebar-project-id="b"]');
+    header.style.marginTop = '600px';
+    header.style.marginBottom = '400px';
+    const composer = document.createElement('input');
+    composer.id = 'composer';
+    document.querySelector('main').append(composer);
+    header.addEventListener('click', () => {
+      composer.focus();
+      setTimeout(() => {
+        header.replaceWith(header.cloneNode(true));
+        sidebar.scrollTop = 0;
+      }, 50);
+    });
+  });
+  const sidebar = page.locator('[data-app-action-sidebar-scroll]');
+  const target = sidebar.locator('[data-app-action-sidebar-project-id="b"]');
+  assert.ok((await target.boundingBox()).y > (await sidebar.boundingBox()).height);
+  await tabs().locator('.project').filter({ hasText: '网站' }).click();
+  await page.waitForTimeout(240);
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'composer');
+  assert.equal(await target.getAttribute('data-ringside-located'), '');
+  const row = await target.boundingBox();
+  const list = await sidebar.boundingBox();
+  assert.ok(row.y >= list.y && row.y + row.height <= list.y + list.height);
+  await sidebar.evaluate(node => {
+    node.dispatchEvent(new WheelEvent('wheel', { bubbles: true }));
+    node.scrollTop = 0;
+  });
+  await page.waitForTimeout(650);
+  assert.equal(await sidebar.evaluate(node => node.scrollTop), 0);
+  assert.equal(await page.locator('[data-ringside-located]').count(), 0);
 });

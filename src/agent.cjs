@@ -2,7 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { AppServerClient } = require('./app-server.cjs');
-const { BackgroundStore, readScreens } = require('./background.cjs');
+const { BackgroundStore, createPanelReceiver, readScreens } = require('./background.cjs');
 const { CDP_PORT, RendererInjector } = require('./cdp.cjs');
 const { formatUsage, unavailable } = require('./limits.cjs');
 const { authFile, resolveCodexBin } = require('./resolve.cjs');
@@ -22,10 +22,28 @@ function authStamp() {
   }
 }
 
+function createPanelHandler(background) {
+  const receive = createPanelReceiver(background);
+  return async (text, notify) => {
+    try {
+      const message = JSON.parse(text);
+      if (!await receive(message)) return null;
+      const next = await background.rebuild();
+      // An identical image won't trigger apply(), so finish the picker explicitly.
+      if (!next && message?.upload?.done) await notify(null);
+      return next;
+    } catch (error) {
+      await notify(error.message);
+      return null;
+    }
+  };
+}
+
 async function runAgent({ appPath, root, signal }) {
   const injector = new RendererInjector({ port: CDP_PORT });
   injector.currentValue = { rings: [], message: '正在读取 Codex 剩余额度' };
   const background = new BackgroundStore({ root, readScreens: () => readScreens(root, appPath) });
+  const handlePanelMessage = createPanelHandler(background);
   let backgroundWork = Promise.resolve();
   let client = null;
   let reading = false;
@@ -114,15 +132,7 @@ async function runAgent({ appPath, root, signal }) {
       .catch(error => log(`background: ${error.message}`));
   }
 
-  injector.onPanelMessage = text => queueBackground(async () => {
-    try {
-      await background.commit(JSON.parse(text));
-    } catch (error) {
-      await injector.notifyBackground(error.message);
-      return null;
-    }
-    return background.rebuild();
-  });
+  injector.onPanelMessage = (text, notify) => queueBackground(() => handlePanelMessage(text, notify));
 
   async function tick() {
     if (ticking || signal.aborted) return;
@@ -172,7 +182,7 @@ async function main() {
   await watcher.exited;
 }
 
-module.exports = { loadSettings, runAgent };
+module.exports = { createPanelHandler, loadSettings, runAgent };
 
 if (require.main === module) {
   main().catch(error => {

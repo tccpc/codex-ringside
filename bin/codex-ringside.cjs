@@ -39,7 +39,7 @@ async function removeCard() {
     await Promise.all(targets.map(async target => {
       const session = new CdpSession(target);
       await session.connect();
-      await session.evaluate('window.__codexRingsideCard?.destroy(); window.__codexRingsideBackground?.destroy(); window.__codexPlusCard?.destroy(); window.__codexPlusBackground?.destroy()');
+      await session.evaluate('window.__ringsideTaskTabs?.destroy(); window.__codexRingsideCard?.destroy(); window.__codexRingsideBackground?.destroy(); window.__codexPlusCard?.destroy(); window.__codexPlusBackground?.destroy()');
       session.close();
     }));
   } catch {
@@ -61,7 +61,7 @@ async function cardStatus() {
       const session = new CdpSession(target);
       await session.connect();
       const { result } = await session.evaluate(
-        '({ card: window.__codexRingsideCard?.status() ?? null, background: window.__codexRingsideBackground?.status() ?? null })'
+        '({ card: window.__codexRingsideCard?.status() ?? null, taskTabs: window.__ringsideTaskTabs?.status() ?? null, background: window.__codexRingsideBackground?.status() ?? null })'
       );
       session.close();
       return { url: target.url, ...result.value };
@@ -105,7 +105,10 @@ async function background(args) {
     console.log(JSON.stringify(store.config, null, 2));
     return;
   }
-  const config = await store.commit(parseBackgroundArgs(args));
+  const changes = parseBackgroundArgs(args);
+  const config = changes.image
+    ? await store.importImageFile(changes.image, changes)
+    : await store.commit(changes);
   console.log(`背景来源：${config.source}，5 秒内生效。`);
 }
 

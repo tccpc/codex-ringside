@@ -26,8 +26,8 @@ function isMainWindow(target) {
 }
 
 function buildBootstrapScript() {
-  const [card, background] = ['card.js', 'background.js'].map(name => fs.readFileSync(path.join(__dirname, name), 'utf8'));
-  return `(() => {\nwindow.__codexPlusCard?.destroy?.();\nwindow.__codexPlusBackground?.destroy?.();\n${card}\n${background}\ninstallCodexRingsideCard();\ninstallCodexRingsideBackground();\n})()`;
+  const [card, background, source, tabs] = ['card.js', 'background.js', 'task-source.js', 'task-tabs.js'].map(name => fs.readFileSync(path.join(__dirname, name), 'utf8'));
+  return `(() => {\nwindow.__codexPlusCard?.destroy?.();\nwindow.__codexPlusBackground?.destroy?.();\n${card}\n${background}\ninstallCodexRingsideCard();\ninstallCodexRingsideBackground();\n${source}\n${tabs}\ninstallRingsideTaskTabs(readRingsideProjects, window.__codexRingsideBackground, 'codex');\n})()`;
 }
 
 const updateExpression = value => `window.__codexRingsideCard?.update(${JSON.stringify(value)})`;
@@ -132,8 +132,9 @@ class RendererInjector {
   }
 
   async connectSession(session) {
+    const notify = message => session.evaluate(backgroundCall('notify', message));
     session.onBinding = ({ name, payload }) => {
-      if (name === PANEL_BINDING) this.onPanelMessage?.(payload);
+      if (name === PANEL_BINDING) this.onPanelMessage?.(payload, notify);
     };
     await session.connect();
     await session.request('Runtime.addBinding', { name: PANEL_BINDING });
@@ -212,10 +213,6 @@ class RendererInjector {
   async setBackground(background) {
     this.background = background;
     await this.eachSession(session => this.syncBackground(session));
-  }
-
-  async notifyBackground(message) {
-    await this.eachSession(session => session.evaluate(backgroundCall('notify', message)));
   }
 
   stop() {

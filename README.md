@@ -2,7 +2,7 @@
 
 English · [简体中文](README.zh-CN.md)
 
-Usage rings and customizable backgrounds for the Codex desktop sidebar on macOS.
+Project-based task tabs, usage rings and customizable backgrounds for Codex on macOS.
 
 Rings replace the native sidebar usage icon in place. Hover for your plan, remaining allowance, credit balance, reset times and reset cards; click to open the original background settings and configure a wallpaper, image or glass background. Image controls include cropping, positioning, zoom, blur and color adjustments. The hover details' usage-menu button preserves the native menu and its management actions.
 
@@ -11,6 +11,14 @@ Credit balances are grouped and rounded to whole credits, including zero; unlimi
 **Unofficial community add-on. Not affiliated with or endorsed by OpenAI.** Parts are adapted from [Codex Usage Card](https://github.com/Lorie7813/codex-usage-card); see [NOTICE](NOTICE).
 
 ![Usage ring and background settings](https://raw.githubusercontent.com/tccpc/codex-ringside/main/docs/images/background-settings.png)
+
+## Bottom task tabs
+
+Click a tab at the bottom of the window to open the task through the Codex sidebar. Tabs are grouped by project. A blue spinner marks running tasks, a green check marks unread tasks for review, and amber icons indicate requests for approval or input. Opening a task can clear its unread marker. Ringside can only show local tasks that Codex has loaded in the sidebar, including rows it keeps loaded in collapsed projects.
+
+Click the usage ring or the settings button at the right end of the bar. Under **底部任务栏 · 项目分组**, choose **仅有任务时** (default, hide empty projects), **项目常显** (show all projects) or **关闭标签栏** (hide the bar). Click a project name in the bottom bar to start a new chat. When the sidebar lists that project, it scrolls into view and is briefly highlighted. Click a task title to resume the existing chat.
+
+Right-click a project name or focus it and press Shift+F10. Choose **固定到底栏** to pin the project or **取消固定** to unpin it. Pinned projects stay on the left in pin order and scroll independently. You can also right-click a project in the sidebar and choose **固定到底栏** or **取消底栏固定**, independently of the built-in Pin action. This works even for empty projects. Pinning from the sidebar when the bar is off re-enables **仅有任务时**.
 
 ## Install
 
@@ -158,6 +166,8 @@ Download an image to your Mac, click a sidebar ring, then choose the `image` sou
 
 Look for `agent: "running"`, `cdp.windows[].card.placed`, and `cdp.windows[].background.applied`. `card.replacesNative` confirms replacement of the native usage icon; `card.credits` and `card.plan` show current allowance details. `nativeGlass: false` means the host disables native glass. `startup.event` and `startup.reason` explain pending or skipped handoffs; `ageMs` and `inputIdleMs` show process age and input idle time at that decision. Status may contain private paths and window URLs; redact it before sharing.
 
+`cdp.windows[].taskTabs` reports the mode, visibility, group and task counts, and whether the last refresh failed. In the default mode, the bar hides when there are no matching tasks or pinned projects.
+
 If no ring appears, verify the signed-in host, application path and whether port 39222 is occupied. Node and Command Line Tools checks apply only to npm/source installations. A missing release asset means that version does not contain a standalone bundle; use 0.2.0 or later. A checksum or download failure stops before changing the installed app; retry when the network is available. Installing while the host is open does not trigger a restart. Save your work and reopen its original icon when convenient. Check `~/Library/Logs/CodexRingside` for errors.
 
 Missing or expired allowance data is shown as unavailable. Account switches reset the app-server connection. The number of rings follows the valid allowance windows returned for your account.
@@ -184,7 +194,11 @@ Ringside starts the host's bundled `codex app-server`, reads `account/rateLimits
 
 **The debug endpoint has no authentication.** Local software can execute JavaScript in the desktop renderer through it. Never expose, forward or proxy port 39222. Use this add-on only where you trust the other local software.
 
-Ringside does not read project files, chat content or the conversation database, and has no telemetry. It checks only the modification time of `auth.json`. The host CLI makes its own network requests. Automatic updates request the public GitHub release API and assets without account tokens or local settings, paths or images; `update --disable` stops automatic requests. Wallpaper and chosen image processing is local; images/configuration are not uploaded. See [SECURITY.md](SECURITY.md).
+Task tabs use sidebar metadata locally. Project names and task titles stay in the window. Tab preferences store the display mode and hashed IDs of pinned projects. Ringside does not read project files, message bodies or the conversation database, and has no telemetry.
+
+Ringside checks only the modification time of `auth.json`. The host CLI makes its own network requests. Automatic updates request the public GitHub release API and assets without account tokens or local settings, paths or images. Use `update --disable` to stop automatic requests.
+
+The panel and CLI copy newly selected images to `CodexRingside/user-images` so the agent can use them even if the original moves. The panel may resize large images first. Converted images and wallpapers are cached in `CodexRingside/background`. Images and settings stay on your Mac. See [SECURITY.md](SECURITY.md).
 
 ## Development
 

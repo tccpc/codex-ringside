@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.0 (2026-12-11)
+
+- Switch between local tasks from a bottom bar grouped by project. The bar shows running, unread, approval and input states for tasks loaded in the Codex sidebar. Click a project name to start a new chat.
+- Pin projects from the sidebar or the bottom bar. Choose whether to hide empty projects, show every project or turn the bar off. Pin preferences store hashed project IDs, and task diagnostics report counts without titles.
+- Restore usage rings in the wide sidebar and adapt backgrounds to the updated macOS window layers and native glass state.
+- Keep a local copy of images selected in the panel or CLI so the agent can load them after the original moves or becomes inaccessible. Replace a missing image directly from the panel.
+
 ## 0.3.2 (2026-11-12)
 
 - Retry transient startup conditions after desktop updates: unavailable process arguments, overlapping old/new instances, a retiring debug listener, and slow foreground initialization. Discover candidates within eight seconds and wait up to thirty seconds from launch, retaining input, cooldown, existing-session and normal-quit safeguards.

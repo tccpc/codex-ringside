@@ -39,7 +39,7 @@ async function removeCard() {
     await Promise.all(targets.map(async target => {
       const session = new CdpSession(target);
       await session.connect();
-      await session.evaluate('window.__ringsideAutoEffort?.destroy(); window.__ringsideTaskTabs?.destroy(); window.__codexRingsideCard?.destroy(); window.__codexRingsideBackground?.destroy(); window.__codexPlusCard?.destroy(); window.__codexPlusBackground?.destroy()');
+      await session.evaluate('window.__ringsideQuickPicker?.destroy(); window.__ringsideAutoEffort?.destroy(); window.__ringsideTaskTabs?.destroy(); window.__codexRingsideCard?.destroy(); window.__codexRingsideBackground?.destroy(); window.__codexPlusCard?.destroy(); window.__codexPlusBackground?.destroy()');
       session.close();
     }));
   } catch {

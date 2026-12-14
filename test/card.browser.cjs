@@ -1819,3 +1819,525 @@ test('an Ultra judge reply cannot override a request to avoid delegation', async
     [models.complexModel, 'high', { persistAsDefault: false, serviceTier: 'ultrafast' }]
   ]);
 });
+
+// Mirror the clipped, zoomed footer. The native context meter lives in the
+// same absolute flex slot as the trigger. The menu must escape that clip.
+const quick = '[data-ringside-quick-picker]';
+const quickBar = () => page.locator(quick + ' .bar');
+const grid = () => page.locator(quick + ' .menu');
+const moreModels = () => quickBar().getByRole('button', { name: '全部模型与思考强度' });
+async function layoutQuickPicker(thread = false) {
+  await page.evaluate(thread => {
+    const { button, root, owner, picker } = window.nativeDraft;
+    const sendSettings = window.__codexRingsideSend;
+    window.packets = [];
+    window.__codexRingsideSend = text => { window.packets.push(JSON.parse(text)); return sendSettings(text); };
+    if (thread) {
+      root.dataset.composerPlacement = 'thread';
+      owner.memoizedProps.conversationId = owner.updateQueue.memoCache.data[0][1].conversationId = 'thread-a';
+      owner.updateQueue.memoCache.data[1] = [];
+    }
+    root.style.cssText = 'position:fixed; bottom:54px; left:64px; width:736px; zoom:1.1; overflow:hidden;';
+    const footer = document.createElement('div');
+    footer.style.cssText = 'display:flex;position:relative;align-items:center;height:32px';
+    footer.innerHTML = '<button id="permissions" style="width:90px">权限</button>' +
+      '<span style="position:absolute;right:48px;display:flex;align-items:center;pointer-events:none">' +
+      '<span role="img" style="height:16px;width:16px;margin-right:4px"></span></span>';
+    root.append(footer);
+    button.style.cssText = 'width:132px;height:28px;pointer-events:auto';
+    footer.lastElementChild.append(button);
+    const send = root.querySelector('#send');
+    send.style.marginLeft = 'auto';
+    footer.append(send);
+    picker.modelOptions.reverse();
+    window.__ringsideQuickPicker.place();
+  }, thread);
+  await moreModels().waitFor();
+}
+
+test('quick picker changes a pair in one click, without automatic selection or a global default', async () => {
+  const editor = await mountDraft(false, models);
+  await enablePremiumEfforts();
+  await layoutQuickPicker();
+  await editor.fill('未发出的草稿');
+  await moreModels().hover();
+  await grid().waitFor();
+  const popup = await grid().boundingBox();
+  const strip = await quickBar().boundingBox();
+  assert.ok(popup.y + popup.height <= strip.y && popup.y > 0 && popup.x >= 0 && popup.x + popup.width <= 900);
+  assert.equal(await grid().getByRole('button', { name: 'GPT-6 Luna · Ultra', exact: true }).isDisabled(), true);
+  await grid().getByRole('button', { name: 'GPT-6.3 Astra · Max', exact: true }).click();
+  await awaitChoice(models.complexModel, 'max', null);
+  assert.equal(await grid().isVisible(), false);
+  assert.equal(await editor.innerText(), '未发出的草稿');
+  assert.equal(await editor.evaluate(node => node === document.activeElement), true);
+  await quickBar().getByRole('button', { name: 'GPT-6.3 Astra · 高', exact: true }).click();
+  await quickBar().getByRole('button', { name: '切换到 GPT-6.2 Sol · 高' }).click();
+  assert.deepEqual(await effortCalls(), [
+    [models.complexModel, 'max', { persistAsDefault: false }],
+    [models.complexModel, 'high', { persistAsDefault: false }],
+    [models.regularModel, 'high', { persistAsDefault: false }]
+  ]);
+  assert.deepEqual(await page.evaluate(() => window.packets), []);
+});
+
+test('quick picker keeps labels aligned and previews the hovered effort without changing the selection', async () => {
+  await mountDraft(false, models);
+  await enablePremiumEfforts();
+  await layoutQuickPicker();
+  assert.deepEqual(await quickBar().locator('.model .name').allTextContents(), ['Astra', 'Sol']);
+  await moreModels().hover();
+  await grid().waitFor();
+  assert.deepEqual(await grid().locator('.heading span').allTextContents(), ['模型', '轻度', '中', '高', '极高', 'Max', 'Ultra']);
+  assert.deepEqual(await grid().locator('.version').allTextContents(), ['6.3', '6.2', '6']);
+  const target = grid().getByRole('button', { name: 'GPT-6.3 Astra · 极高', exact: true });
+  const highlighted = grid().locator('.heading [data-active]');
+  await target.hover();
+  assert.equal(await highlighted.innerText(), '极高');
+  assert.equal(await grid().locator('.level[aria-pressed=true]').getAttribute('aria-label'), 'GPT-6.2 Sol · 中');
+  await target.focus();
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await highlighted.innerText(), 'Max');
+  await page.keyboard.press('Escape');
+  assert.deepEqual(await effortCalls(), []);
+
+  await page.setViewportSize({ width: 320, height: 420 });
+  await page.evaluate(() => {
+    const { root } = window.nativeDraft;
+    root.style.cssText += 'left:0; width:290px; color-scheme:dark;';
+    root.querySelector('#permissions').style.width = '28px';
+    window.__ringsideQuickPicker.place();
+  });
+  await moreModels().press('Enter');
+  await grid().waitFor();
+  assert.equal(await grid().evaluate(node => node.scrollWidth <= node.clientWidth), true);
+  const col = await grid().locator('.heading [data-effort=xhigh]').boundingBox();
+  const cell = await target.boundingBox();
+  assert.ok(Math.abs((col.x + col.width / 2) - (cell.x + cell.width / 2)) < 1);
+  assert.ok(cell.width >= 28 && cell.height >= 28);
+});
+
+test('quick picker shows both versions when two model shortcuts share a family', async () => {
+  await mountDraft(false, { ...models, regularModel: 'gpt-6.2-astra' });
+  await layoutQuickPicker();
+  assert.deepEqual(await quickBar().locator('.version').allTextContents(), ['6.3', '6.2']);
+  await quickBar().getByRole('button', { name: '切换到 GPT-6.3 Astra · 中' }).locator('svg').click();
+  assert.deepEqual(await effortCalls(), [['gpt-6.3-astra', 'medium', { persistAsDefault: false }]]);
+});
+
+test('one native more button replaces the duplicate model, effort and speed without losing native input', async () => {
+  await mountDraft(false, models);
+  await page.evaluate(() => {
+    const { button } = window.nativeDraft;
+    button.type = 'button';
+    button.setAttribute('aria-haspopup', 'menu');
+    button.innerHTML = '<span><span data-model-selection-label>GPT-6.2 Sol</span> 中 <span id="native-tier"></span></span>';
+    window.nativeEvents = [];
+    button.addEventListener('pointerdown', () => window.nativeEvents.push('pointerdown'));
+    button.addEventListener('keydown', event => window.nativeEvents.push(event.key));
+  });
+  await layoutQuickPicker();
+  const trigger = page.locator('[data-composer-navigation-target=reasoning]');
+  const nativeState = () => trigger.evaluate(button => ({
+    width: button.offsetWidth,
+    clipped: getComputedStyle(button.firstElementChild).clipPath !== 'none',
+    dots: getComputedStyle(button, '::after').backgroundImage.includes('radial-gradient'),
+    title: button.title
+  }));
+  const condensed = { width: 28, clipped: true, dots: true, title: '更多模型设置' };
+  const original = { width: 132, clipped: false, dots: false, title: '' };
+  assert.deepEqual(await nativeState(), condensed);
+  assert.equal(await quickBar().locator('.models button').count(), 2);
+  assert.deepEqual(await quickBar().locator('.version').allTextContents(), ['6.3', '6.2']);
+  const meter = page.locator('[data-codex-composer-root] span[role=img]');
+  const meterX = (await meter.boundingBox()).x;
+  for (const speed of ['Fast', 'Ultra Fast']) {
+    await speedShortcut(speed).click();
+    await trigger.evaluate((node, speed) => {
+      const badge = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      badge.setAttribute('role', 'img');
+      badge.setAttribute('aria-label', speed);
+      node.querySelector('#native-tier').replaceChildren(badge);
+      window.__ringsideQuickPicker.place();
+    }, speed);
+    assert.deepEqual(await nativeState(), condensed);
+    assert.equal((await meter.boundingBox()).x, meterX);
+    await quickBar().getByRole('button', { name: speed, exact: true, pressed: true }).waitFor();
+  }
+  await moreModels().click();
+  await grid().waitFor();
+  await trigger.click();
+  await trigger.press('Enter');
+  assert.equal(await grid().isVisible(), false);
+  assert.deepEqual(await page.evaluate(() => window.nativeEvents), ['pointerdown', 'Enter']);
+  await page.evaluate(() => window.__ringsideQuickPicker.configure(false));
+  assert.deepEqual(await nativeState(), original);
+  assert.equal(await trigger.locator('svg[aria-label="Ultra Fast"]').count(), 1);
+  await page.evaluate(() => window.__ringsideQuickPicker.configure(true));
+  assert.deepEqual(await nativeState(), condensed);
+  await page.evaluate(() => window.__ringsideQuickPicker.destroy());
+  assert.deepEqual(await nativeState(), original);
+});
+
+test('appearance settings restore the full native model button while keeping one-click controls', async () => {
+  await mountDraft(false, models);
+  await layoutQuickPicker();
+  const native = page.locator('[data-composer-navigation-target=reasoning]');
+  const width = () => native.evaluate(node => node.offsetWidth);
+  const compact = page.getByRole('switch', { name: '精简原生模型按钮' });
+  const shortcuts = page.getByRole('switch', { name: '模型与强度快捷栏' });
+  await page.locator('#native-usage').click();
+  assert.equal(await compact.getAttribute('aria-checked'), 'true');
+  assert.equal(await width(), 28);
+  await compact.click();
+  assert.equal(await width(), 132);
+  assert.equal(await native.getAttribute('title'), null);
+  assert.equal(await quickBar().isVisible(), true);
+  await shortcuts.click();
+  assert.equal(await compact.isVisible(), false);
+  assert.equal(await quickBar().isVisible(), false);
+  await shortcuts.click();
+  assert.equal(await compact.getAttribute('aria-checked'), 'false');
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => window.__ringsideQuickPicker.destroy());
+  await page.evaluate(buildBootstrapScript());
+  await moreModels().waitFor();
+  assert.equal(await width(), 132);
+  const strip = await quickBar().boundingBox();
+  const meter = await page.locator('[data-codex-composer-root] [role=img]').boundingBox();
+  assert.ok(strip.x + strip.width <= meter.x);
+  await speedShortcut('Fast').click();
+  await awaitChoice(models.regularModel, 'medium', 'priority');
+  assert.equal(await width(), 132);
+  await page.locator('#native-usage').click();
+  await compact.click();
+  assert.equal(await width(), 28);
+  assert.deepEqual(await page.evaluate(() => window.packets), [
+    { compactModelButton: false }, { quickPicker: false }, { quickPicker: true }, { compactModelButton: true }
+  ]);
+});
+
+const speedShortcut = name => quickBar().getByRole('button', { name, exact: true });
+const speedMenu = () => grid().getByRole('group', { name: '速度' });
+
+test('quick speed icons change only the current draft tier and toggle back to Standard', async () => {
+  const editor = await mountDraft(false, models);
+  await layoutQuickPicker();
+  await editor.fill('保持输入中的草稿和光标');
+  await speedShortcut('Fast').click();
+  await awaitChoice(models.regularModel, 'medium', 'priority');
+  await speedShortcut('Ultra Fast').click();
+  await awaitChoice(models.regularModel, 'medium', 'ultrafast');
+  await quickBar().getByRole('button', { name: 'Ultra Fast', pressed: true }).waitFor();
+  await speedShortcut('Ultra Fast').click();
+  await awaitChoice(models.regularModel, 'medium', null);
+  assert.equal(await editor.evaluate(node => node === document.activeElement), true);
+  assert.equal(await editor.innerText(), '保持输入中的草稿和光标');
+  await speedShortcut('Fast').press('ArrowUp');
+  await page.keyboard.press('Enter');
+  await awaitChoice(models.regularModel, 'medium', 'priority');
+  await moreModels().hover();
+  await speedMenu().getByRole('button', { name: '标准' }).click();
+  assert.deepEqual(await effortCalls(), ['priority', 'ultrafast', null, 'priority', null].map(serviceTier =>
+    [models.regularModel, 'medium', { persistAsDefault: false, serviceTier }]));
+  assert.deepEqual(await page.evaluate(() => window.packets), []);
+});
+
+test('only an explicitly named speed shortcut switches models, keeping the thread effort', async () => {
+  await mountDraft(false, models);
+  await page.evaluate(models => {
+    const { picker, select } = window.nativeDraft;
+    for (const info of picker.models) {
+      if (info.model !== models.regularModel) info.serviceTiers = [{ id: 'priority' }];
+    }
+    select('high', true, models.complexModel);
+  }, models);
+  await layoutQuickPicker(true);
+  assert.equal(await speedShortcut('Ultra Fast').isDisabled(), true);
+  await speedShortcut('Ultra Fast').hover();
+  const combo = speedMenu().getByRole('button', { name: 'GPT-6.2 Sol + Ultra Fast', exact: true });
+  await combo.waitFor();
+  assert.deepEqual(await effortCalls(), []);
+  await combo.click();
+  await awaitChoice(models.regularModel, 'high', 'ultrafast');
+  await speedShortcut('Fast').click();
+  await awaitChoice(models.regularModel, 'high', 'priority');
+  assert.deepEqual(await effortCalls(), ['ultrafast', 'priority'].map(serviceTier =>
+    [models.regularModel, 'high', { persistAsDefault: false, serviceTier }]));
+});
+
+test('quick speed shortcuts reject stale or restricted tiers and support the fast alias', async () => {
+  await mountDraft(false, models);
+  await layoutQuickPicker();
+  await speedShortcut('Ultra Fast').evaluate(button => {
+    const { speed, picker } = window.nativeDraft;
+    const settings = speed.serviceTierSettings;
+    for (const [object, key, value] of [
+      [speed, 'hasManagedNewThreadServiceTier', true],
+      [speed.serviceTierAccess, 'ultrafast', false],
+      [settings, 'isLoading', true], [settings, 'pendingServiceTier', 'priority'],
+      [settings, 'availableOptions', [{ value: null }]],
+      [picker, 'serviceTierOptionsLoading', true],
+      [picker.serviceTierOptions[2], 'disabledReason', 'unavailable'],
+      [picker, 'serviceTierOptions', []], [picker, 'onBeforeSelectModel', () => false]
+    ]) {
+      const before = object[key];
+      object[key] = value;
+      button.click();
+      object[key] = before;
+    }
+    picker.selectedServiceTier = settings.selectedServiceTier = 'ultrafast';
+    button.click();
+    picker.models.find(info => info.model === picker.model).serviceTiers[0].id = 'fast';
+    picker.serviceTierOptions[1].value = 'fast';
+    window.__ringsideQuickPicker.place();
+  });
+  assert.deepEqual(await effortCalls(), []);
+  await speedShortcut('Fast').click();
+  await awaitChoice(models.regularModel, 'medium', 'fast');
+  assert.deepEqual(await effortCalls(), [[models.regularModel, 'medium', { persistAsDefault: false, serviceTier: 'fast' }]]);
+});
+
+test('manual quick speed overrides automatic routing and ignores a late judgment', async () => {
+  const editor = await mountExecution({ effortJudge: models.regularModel });
+  await layoutQuickPicker();
+  await editor.fill('增加一条记录');
+  await page.locator('#ringside-judging').waitFor();
+  await speedShortcut('Ultra Fast').click();
+  await awaitChoice(models.regularModel, 'medium', 'ultrafast');
+  await replyEffort('high');
+  await editor.fill('排查崩溃');
+  await editor.press('Enter');
+  await awaitChoice(models.regularModel, 'medium', 'ultrafast');
+  assert.equal((await effortCalls()).length, 2);
+  assert.equal(await page.evaluate(() => window.judgments.at(-1).cancel), true);
+});
+
+test('manual quick choice cancels the pending judge and survives edits even on the current level', async () => {
+  const editor = await mountJudge({}, models);
+  await layoutQuickPicker();
+  await editor.fill('增加一条记录');
+  await page.locator('#ringside-judging').waitFor();
+  const before = await effortCalls();
+  await quickBar().locator('.level[aria-pressed=true]').click();
+  assert.equal(await page.locator('#ringside-judging').count(), 0);
+  await replyEffort('xhigh');
+  await editor.fill('排查崩溃');
+  await editor.press('Enter');
+  assert.deepEqual(await effortCalls(), before);
+  assert.equal(await page.evaluate(() => window.judgments.at(-1).cancel), true);
+});
+
+test('quick picker revalidates thread identity, native locks and confirmation before committing', async () => {
+  await mountDraft(false, models);
+  await enablePremiumEfforts();
+  await layoutQuickPicker(true);
+  const level = quickBar().locator('.level[data-effort=high]');
+  await level.evaluate(node => {
+    const { owner, picker, button } = window.nativeDraft;
+    const state = owner.updateQueue.memoCache.data[0][1];
+    owner.memoizedProps.conversationId = state.conversationId = 'other';
+    node.click();
+    owner.memoizedProps.conversationId = state.conversationId = 'thread-a';
+    const original = picker.onBeforeSelectModel;
+    picker.onBeforeSelectModel = () => false;
+    node.click();
+    picker.onBeforeSelectModel = original;
+    picker.powerSelections[2].isLocked = true;
+    node.click();
+    picker.powerSelections[2].isLocked = false;
+    button.setAttribute('aria-expanded', 'true');
+    node.click();
+    button.setAttribute('aria-expanded', 'false');
+    picker.hiddenModelIds = ['gpt-6-luna'];
+    window.__ringsideQuickPicker.place();
+  });
+  assert.deepEqual(await effortCalls(), []);
+  await moreModels().hover();
+  await grid().waitFor();
+  assert.equal(await grid().locator('[data-model="gpt-6-luna"]').count(), 0);
+  await page.evaluate(() => {
+    const { selection } = window.nativeDraft;
+    const native = selection.selectComposerModelAndReasoningEffort;
+    selection.selectComposerModelAndReasoningEffort = (...args) => args[1] === 'ultra'
+      ? new Promise(resolve => { window.decline = () => resolve(false); }) : native(...args);
+  });
+  await grid().getByRole('button', { name: 'GPT-6.3 Astra · Ultra', exact: true }).click();
+  await level.click();
+  await page.evaluate(() => window.decline());
+  assert.deepEqual(await effortCalls(), []);
+  await level.click();
+  assert.deepEqual(await effortCalls(), [[models.regularModel, 'high', { persistAsDefault: false }]]);
+});
+
+test('quick picker fits between native controls, supports keys, reinjection, opt-out and teardown', async () => {
+  await mountDraft(false, models);
+  await layoutQuickPicker();
+  await page.evaluate(buildBootstrapScript());
+  assert.equal(await page.locator(quick).count(), 1);
+  for (const width of [736, 480, 365, 736]) {
+    await page.evaluate(width => {
+      window.nativeDraft.root.style.width = width + 'px';
+      window.__ringsideQuickPicker.place();
+    }, width);
+    const left = await page.locator('#permissions').boundingBox();
+    const right = await page.locator('[data-codex-composer-root] [role=img]').boundingBox();
+    const bar = await quickBar().boundingBox();
+    assert.ok(bar.x >= left.x + left.width && bar.x + bar.width <= right.x && bar.width > 20);
+  }
+  await moreModels().press('Enter');
+  await grid().waitFor();
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Enter');
+  await awaitEffort('high');
+  await moreModels().press('ArrowUp');
+  await page.keyboard.press('Escape');
+  assert.equal(await grid().isVisible(), false);
+  await page.locator('#native-usage').click();
+  const toggle = page.getByRole('switch', { name: '模型与强度快捷栏' });
+  await toggle.click();
+  assert.equal(await page.locator(quick).count(), 0);
+  await toggle.click();
+  await moreModels().waitFor();
+  assert.deepEqual(await page.evaluate(() => window.packets), [{ quickPicker: false }, { quickPicker: true }]);
+  await page.evaluate(() => window.__ringsideQuickPicker.destroy());
+  assert.equal(await page.locator(quick).count(), 0);
+  assert.equal(await page.locator('[data-composer-navigation-target=reasoning]').isVisible(), true);
+});
+
+test('quick picker follows the native selection and never reverts a change during a remount', async () => {
+  await mountDraft(false, models);
+  await layoutQuickPicker();
+  await quickBar().locator('.level[data-effort=high]').evaluate((oldLevel, models) => {
+    const { root, button, select } = window.nativeDraft;
+    const oldModel = oldLevel.getRootNode().querySelector('.models .model');
+    select('low', true, models.complexModel);
+    oldLevel.click();
+    oldModel.click();
+    const replacement = button.cloneNode(true);
+    replacement.__reactFiber$fixture = button.__reactFiber$fixture;
+    button.replaceWith(replacement);
+    oldLevel.click();
+    window.__ringsideQuickPicker.place();
+    root.style.width = '235px';
+    window.__ringsideQuickPicker.place();
+  }, models);
+  assert.deepEqual(await effortCalls(), []);
+  assert.equal(await quickBar().isVisible(), false);
+  assert.equal(await page.locator('[data-composer-navigation-target=reasoning]').evaluate(node => node.offsetWidth), 132);
+  await page.evaluate(() => { window.nativeDraft.root.style.width = '736px'; });
+  await quickBar().getByRole('button', { name: 'GPT-6.3 Astra · 轻度', exact: true, pressed: true }).waitFor();
+  assert.equal(await page.locator(quick).count(), 1);
+  await page.evaluate(() => {
+    window.nativeDraft.root.inert = true;
+    window.__ringsideQuickPicker.place();
+  });
+  assert.equal(await page.locator(quick).count(), 0);
+});
+
+test('layout settings reorder real buttons, persist on reinjection and never change the selection', async () => {
+  await mountDraft(false, models);
+  await layoutQuickPicker();
+  const order = () => quickBar().evaluate(bar => [...bar.children].map(node => node.className));
+  const effortFirst = ['efforts', 'speeds', 'models'];
+  assert.deepEqual(await order(), effortFirst);
+  const modelBox = await moreModels().boundingBox();
+  const levelBox = await quickBar().locator('.steps .level').first().boundingBox();
+  assert.ok(levelBox.x < modelBox.x);
+  await page.locator('#native-usage').click();
+  const layouts = page.getByRole('radiogroup', { name: '快捷栏布局' });
+  const pick = label => layouts.getByRole('radio', { name: label });
+  assert.equal(await pick('强度优先').getAttribute('aria-checked'), 'true');
+  await pick('模型优先').click();
+  assert.deepEqual(await order(), ['models', 'efforts', 'speeds']);
+  await pick('刻度').click();
+  assert.deepEqual(await order(), effortFirst);
+  assert.equal(await quickBar().locator('.scale-label').innerText(), '中');
+  await pick('极简').click();
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => window.__ringsideQuickPicker.destroy());
+  await page.evaluate(buildBootstrapScript());
+  await quickBar().locator('.effort-toggle').waitFor();
+  assert.equal(await quickBar().locator('.model:visible').count(), 1);
+  await page.locator('#native-usage').click();
+  await pick('强度优先').click();
+  assert.deepEqual(await page.evaluate(() => window.packets), ['model','scale','minimal','effort'].map(quickPickerLayout => ({ quickPickerLayout })));
+  assert.deepEqual(await effortCalls(), []);
+});
+
+test('effort-first keeps stable slots while models gain or lose support for a level', async () => {
+  await mountDraft(false, models);
+  await enablePremiumEfforts();
+  await layoutQuickPicker();
+  const ultra = quickBar().locator('.steps [data-effort=ultra]');
+  const high = quickBar().locator('.steps [data-effort=high]');
+  const start = await high.boundingBox();
+  assert.equal(await ultra.isDisabled(), true);
+  await quickBar().getByRole('button', { name: '切换到 GPT-6.3 Astra · 中' }).click();
+  await quickBar().locator('.steps [data-effort=ultra]:enabled').waitFor();
+  assert.ok(Math.abs(start.x - (await high.boundingBox()).x) <= 1);
+  assert.deepEqual(await effortCalls(), [[models.complexModel, 'medium', { persistAsDefault: false }]]);
+});
+
+test('the scale previews on hover, commits once on release and cancels outside or with Escape', async () => {
+  const editor = await mountDraft(false, models);
+  await page.evaluate(() => window.setBackground({ quickPickerLayout: 'scale' }));
+  await layoutQuickPicker();
+  await editor.fill('保留草稿');
+  const stop = level => quickBar().locator('.steps [data-effort=' + level + ']');
+  const label = quickBar().locator('.scale-label');
+  const move = async level => {
+    const r = await stop(level).boundingBox();
+    await page.mouse.move(r.x + r.width / 2, r.y + r.height / 2);
+  };
+  await move('low');
+  assert.equal(await label.innerText(), '轻度');
+  await page.mouse.down();
+  await move('xhigh');
+  assert.equal(await label.innerText(), '极高');
+  assert.deepEqual(await effortCalls(), []);
+  await page.mouse.up();
+  await awaitEffort('xhigh');
+  assert.equal(await editor.evaluate(el => document.activeElement === el), true);
+  await move('medium');
+  await page.mouse.down();
+  await move('high');
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  await move('low');
+  await page.mouse.down();
+  await page.mouse.move(15, 15);
+  await page.mouse.up();
+  assert.equal(await label.innerText(), '极高');
+  assert.equal((await effortCalls()).length, 1);
+  await stop('medium').click();
+  await awaitEffort('medium');
+  await stop('medium').press('ArrowRight');
+  await page.keyboard.press('Enter');
+  await awaitEffort('high');
+  assert.deepEqual((await effortCalls()).map(([, effort]) => effort), ['xhigh', 'medium', 'high']);
+});
+
+test('the minimal effort popover only offers supported levels, then returns to the full model grid', async () => {
+  await mountDraft(false, models);
+  await enablePremiumEfforts();
+  await page.evaluate(() => window.setBackground({ quickPickerLayout: 'minimal' }));
+  await layoutQuickPicker();
+  const toggle = quickBar().locator('.effort-toggle');
+  await toggle.hover();
+  await grid().waitFor();
+  assert.equal(await grid().evaluate(menu => menu.scrollWidth <= menu.clientWidth), true);
+  assert.equal(await grid().locator('.row:visible').count(), 1);
+  assert.deepEqual(await grid().locator('button:visible').allTextContents(), ['轻度','中','高','极高']);
+  await grid().getByRole('button', { name: 'GPT-6.2 Sol · 高', exact: true }).click();
+  await awaitEffort('high');
+  await toggle.press('Enter');
+  await page.keyboard.press('Escape');
+  assert.equal(await toggle.evaluate(el => el.matches(':focus')), true);
+  await moreModels().hover();
+  await grid().waitFor();
+  assert.equal(await grid().locator('.row:visible').count(), 3);
+  await grid().getByRole('button', { name: 'GPT-6.3 Astra · Max', exact: true }).click();
+  await awaitChoice(models.complexModel, 'max', null);
+  await quickBar().getByRole('button', { name: '思考强度 · Max' }).waitFor();
+});

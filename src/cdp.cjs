@@ -29,7 +29,8 @@ function isMainWindow(target) {
 
 function buildBootstrapScript() {
   const scripts = ['usage-view.js', 'card.js', 'model-order.js', 'panel-style.js', 'background.js', 'task-source.js', 'task-tabs.js',
-    'effort-rules.js', 'effort-timing.js', 'task-routing.js', 'auto-effort.js'].map(name => fs.readFileSync(path.join(__dirname, name), 'utf8'));
+    'effort-rules.js', 'effort-timing.js', 'composer-picker.js', 'task-routing.js', 'auto-effort.js',
+    'quick-picker.js'].map(name => fs.readFileSync(path.join(__dirname, name), 'utf8'));
   return `(() => {
     window.__codexPlusCard?.destroy?.();
     window.__codexPlusBackground?.destroy?.();
@@ -38,6 +39,7 @@ function buildBootstrapScript() {
     installCodexRingsideBackground();
     installRingsideTaskTabs(readRingsideProjects, window.__codexRingsideBackground, 'codex');
     installRingsideAutoEffort(recommendRingsideEffort, window.__codexRingsideBackground);
+    installRingsideQuickPicker(window.__codexRingsideBackground);
   })()`;
 }
 

@@ -530,3 +530,40 @@ test('execution model bounds persist separately and clearing a bound restores th
   assert.deepEqual(await store.commit({ modelMin: '' }), original);
   assert.deepEqual(await store.commit({ modelMin: 'gpt-unknown', modelMax: ['gpt-6-luna'] }), original);
 });
+
+test('hiding the quick picker persists without opting into automatic effort', async () => {
+  const { store } = harness();
+  await store.commit({ quickPicker: false });
+  assert.equal(store.read().quickPicker, false);
+  assert.equal(store.read().autoEffort, undefined);
+  await store.commit({ quickPicker: true });
+  assert.equal(store.read().quickPicker, undefined);
+  assert.equal(normalizeBackground({ quickPicker: 'false' }).quickPicker, undefined);
+});
+
+test('the native button preference survives restarts and toggling the entire shortcut bar', async () => {
+  const { store, root } = harness();
+  const initial = store.read();
+  const receive = createPanelReceiver(store);
+  await receive({ compactModelButton: false });
+  await receive({ quickPicker: false });
+  const reopened = new BackgroundStore({ root });
+  assert.deepEqual(reopened.config, { ...initial, quickPicker: false, compactModelButton: false });
+  await reopened.commit({ quickPicker: true });
+  assert.deepEqual(store.read(), { ...initial, compactModelButton: false });
+  await reopened.commit({ compactModelButton: true });
+  assert.deepEqual(store.read(), initial);
+  assert.deepEqual(normalizeBackground({ compactModelButton: 'false' }), initial);
+});
+
+test('picker layouts persist independently of compact mode and reject unsupported values', async () => {
+  const { store, root } = harness();
+  const initial = await store.commit({ compactModelButton: false, quickPicker: false });
+  for (const quickPickerLayout of ['scale', 'minimal', 'model']) {
+    await store.commit({ quickPickerLayout });
+    assert.deepEqual(new BackgroundStore({ root }).config, { ...initial, quickPickerLayout });
+  }
+  for (const quickPickerLayout of ['effort', 'unknown', ['scale'], false, null]) {
+    assert.deepEqual(await store.commit({ quickPickerLayout }), initial);
+  }
+});

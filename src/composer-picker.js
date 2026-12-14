@@ -1,0 +1,41 @@
+// The DOM can refer to the previous React tree. Resolve the current owner and
+// its selection API again on every action, including after a tab switch.
+const RINGSIDE_COMPOSER = '[data-codex-composer-root]';
+const RINGSIDE_PICKER = 'button[data-composer-navigation-target="reasoning"][data-selected-reasoning-effort]';
+const RINGSIDE_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
+
+function ringsideComposerPicker(button, root) {
+  if (!button.isConnected || button.closest(RINGSIDE_COMPOSER) !== root) return;
+  const home = root.dataset.composerPlacement === 'home';
+  if (!home && root.dataset.composerPlacement !== 'thread') return;
+  let fiber = button[Object.keys(button).find(key => key.startsWith('__reactFiber$'))];
+  let top = fiber;
+  while (top?.return) top = top.return;
+  if (top?.stateNode?.current && top.stateNode.current !== top) fiber = fiber.alternate;
+  let picker;
+  for (let f = fiber; f && f.stateNode !== root; f = f.return) {
+    const props = f.memoizedProps;
+    if (props?.onSelectModel && Array.isArray(props.powerSelections)) picker = props;
+    if (!picker || !props || !Object.hasOwn(props, 'conversationId')) continue;
+    const { conversationId } = props;
+    if (props.home?.modelSettingsSource === 'tpp' ||
+        (home ? conversationId != null : !conversationId)) return;
+
+    // onSelectModel may persist an account default. The owner's API accepts
+    // persistAsDefault: false for both a home draft and an existing thread.
+    const entries = f.updateQueue?.memoCache?.data?.flat();
+    const selection = entries?.find(item => item?.modelSelection &&
+      item.conversationId === (conversationId ?? null))?.modelSelection;
+    if (typeof selection?.selectComposerModelAndReasoningEffort !== 'function') continue;
+    const draft = home && entries.find(item => item?.isNewThreadDraft === true &&
+      typeof item.updateDraftSettings === 'function');
+    if (home && !draft?.draftSettings) continue;
+    const { modelSettings } = selection;
+    if (!modelSettings || modelSettings.isLoading || !picker.model || modelSettings.model !== picker.model ||
+        modelSettings.reasoningEffort !== picker.reasoningEffort ||
+        picker.reasoningEffort !== button.dataset.selectedReasoningEffort) return;
+    // The callback is stable per draft, even when an editor is reused.
+    return { picker, selection, entries, conversationId,
+      draft: draft?.draftSettings, draftKey: draft?.updateDraftSettings };
+  }
+}

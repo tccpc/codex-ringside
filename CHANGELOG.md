@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.7.0 (2026-12-13)
+
+### 一键切换模型、思考强度和速度
+
+- 在输入框底部直接点选思考强度、Fast、Ultra Fast 或常用模型。再次点击亮起的闪电可恢复标准速度。加速可能消耗更多额度。
+- 悬停在模型名上，在对应行点选强度即可同时切换两项。手动选择优先于自动选档，只对当前草稿或会话生效。
+- 默认采用「强度优先」布局，左侧选强度，右侧选模型。点击侧栏额度圆环，进入「外观与布局 → 模型与强度快捷栏」，可切换到「刻度」「极简」「模型优先」，也可关闭快捷栏。
+- 原生模型按钮默认精简为「…」，点击仍可打开 Codex 原生菜单。关闭「精简原生模型按钮」可恢复完整显示。
+
+<img src="https://raw.githubusercontent.com/tccpc/codex-ringside/v0.7.0/docs/images/quick-picker.png" width="856" alt="四种快捷栏布局（模拟数据） · Four shortcut bar layouts with sample data">
+
+### One-click model, reasoning effort and speed controls
+
+- Select an effort level, Fast, Ultra Fast or a frequently used model directly in the composer. Click the active lightning bolt again to restore Standard. Acceleration may use more quota.
+- Hover over a model name and pick an effort in the desired row to change both at once. Manual choices take priority over automatic selection and apply only to the current draft or thread.
+- The default layout puts effort on the left and models on the right. Click the sidebar rings and open **外观与布局 → 模型与强度快捷栏** to switch to a scale, a minimal view or a model-first layout, or to turn the bar off.
+- The native **…** button opens the original Codex menu. Turn off **精简原生模型按钮** to bring back its full label and speed icon.
+
 ## 0.6.0 (2026-12-13)
 
 ### 为新任务自动选择思考强度、模型和速度

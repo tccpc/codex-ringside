@@ -1,18 +1,19 @@
 // Local mode stays in the renderer. Only an explicitly selected judge gets an excerpt.
 function installRingsideAutoEffort(recommend, settings) {
   const KEY = '__ringsideAutoEffort';
-  const VERSION = 10;
+  const VERSION = 11;
   if (window[KEY]?.version === VERSION) return;
   window[KEY]?.destroy?.();
 
-  const ROOT = '[data-codex-composer-root]';
+  const ROOT = RINGSIDE_COMPOSER;
   const EDITOR = '[data-codex-composer="true"][contenteditable="true"]';
-  const PICKER = 'button[data-composer-navigation-target="reasoning"][data-selected-reasoning-effort]';
+  const PICKER = RINGSIDE_PICKER;
   const LOCAL_DELAY_MS = 16;
   const REVIEW_PAUSE_MS = 450;
   const PICKER_RETRIES_MS = [40, 80, 150, 300, 450];
   const RETRIES = PICKER_RETRIES_MS.length;
-  const LEVELS = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
+  const LEVELS = RINGSIDE_LEVELS;
+  const manual = new WeakSet();
   const automatic = new WeakMap();
   const pendingUltra = new WeakMap();
   const declinedUltra = new WeakSet();
@@ -109,40 +110,6 @@ function installRingsideAutoEffort(recommend, settings) {
     }
   }
 
-  // The DOM can point to the previous React tree. Never call a stale handler
-  // after navigation, or use a picker from a different composer.
-  function currentFiber(button) {
-    let fiber = button[Object.keys(button).find(key => key.startsWith('__reactFiber$'))];
-    let top = fiber;
-    while (top?.return) top = top.return;
-    if (top?.stateNode?.current && top.stateNode.current !== top) fiber = fiber.alternate;
-    return fiber;
-  }
-
-  function draftPicker(button, root) {
-    let picker;
-    for (let f = currentFiber(button); f && f.stateNode !== root; f = f.return) {
-      const props = f.memoizedProps;
-      if (props?.onSelectModel && Array.isArray(props.powerSelections)) picker = props;
-      if (!picker || !props || !Object.hasOwn(props, 'conversationId')) continue;
-      if (props.conversationId != null || props.home?.modelSettingsSource === 'tpp') return;
-
-      // The menu's onSelectModel can persist a new default. Its owner also
-      // has the draft-aware API. Locate both hooks by shape, never by index.
-      const entries = f.updateQueue?.memoCache?.data?.flat();
-      const draft = entries?.find(item => item?.isNewThreadDraft === true && typeof item.updateDraftSettings === 'function');
-      const selection = entries?.find(item => item?.modelSelection && item.conversationId === null)?.modelSelection;
-      if (!draft?.draftSettings || typeof selection?.selectComposerModelAndReasoningEffort !== 'function') continue;
-      const { modelSettings } = selection;
-      if (!modelSettings || modelSettings.isLoading || !picker.model || modelSettings.model !== picker.model ||
-          modelSettings.reasoningEffort !== picker.reasoningEffort ||
-          picker.reasoningEffort !== button.dataset.selectedReasoningEffort) return;
-      // The host memoizes this callback by draft ID. The settings object
-      // changes with every selection and the editor can outlive a draft.
-      return { picker, selection, draft: draft.draftSettings, draftKey: draft.updateDraftSettings, entries };
-    }
-  }
-
   function home(editor) {
     if (!editor?.matches?.(EDITOR)) return;
     const root = editor.closest(ROOT);
@@ -161,9 +128,10 @@ function installRingsideAutoEffort(recommend, settings) {
     const button = buttons[0];
     if (!button || button.disabled || button.getAttribute('aria-disabled') === 'true') return retry();
     if (buttons.length !== 1 || button.closest(ROOT) !== root || button.getAttribute('aria-expanded') === 'true') return;
-    const context = draftPicker(button, root);
+    const context = ringsideComposerPicker(button, root);
     if (!context) return retry();
     const { picker, selection, draft, draftKey, entries } = context;
+    if (manual.has(draftKey)) return;
     if (pendingUltra.has(draftKey)) {
       // Remember an edit, not the draft text. Never start another prompt.
       if (phase === 'edit' || phase === 'restore') pendingUltra.set(draftKey, true);
@@ -225,7 +193,7 @@ function installRingsideAutoEffort(recommend, settings) {
         const edited = pendingUltra.get(draftKey);
         pendingUltra.delete(draftKey);
         if (!applied) declinedUltra.add(draftKey);
-        if (edited && events && !pending && home(editor) === root && draftPicker(button, root)?.draftKey === draftKey) {
+        if (edited && events && !pending && home(editor) === root && ringsideComposerPicker(button, root)?.draftKey === draftKey) {
           schedule(editor, 'restore');
         }
       }
@@ -315,6 +283,13 @@ function installRingsideAutoEffort(recommend, settings) {
     });
     on('pointerdown', event => {
       if (event.target.closest(ROOT) && !event.target.closest(EDITOR)) {
+        if (event.target.closest('[data-ringside-quick-picker]')) {
+          // Don't flush a queued automatic change between pointerdown and click.
+          clearTimeout(timer);
+          pending = null;
+          cancelJudge();
+          return;
+        }
         cancelJudge();
         if (pending && home(pending.editor)?.contains(event.target) && !event.target.closest(PICKER)) flush('send');
       }
@@ -327,6 +302,15 @@ function installRingsideAutoEffort(recommend, settings) {
     configure,
     receive,
     resetJudgments,
+    // Clicking the already selected level also counts as a manual choice.
+    // Suppress late replies and edits while Codex confirms the selection.
+    beginManual(draftKey) {
+      if (!draftKey) return;
+      resetJudgments();
+      if (manual.has(draftKey)) return;
+      manual.add(draftKey);
+      return applied => { if (!applied) manual.delete(draftKey); };
+    },
     destroy() {
       configure(false);
       delete window[KEY];

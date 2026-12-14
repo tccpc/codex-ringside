@@ -2,7 +2,7 @@
 
 English · [简体中文](README.zh-CN.md)
 
-Track local token usage, switch between project tasks and let Ringside choose reasoning effort for new Codex tasks on macOS.
+Switch models, reasoning effort and speed directly in the Codex composer on macOS. Track local token usage, switch between project tasks and optionally let Ringside choose reasoning effort for new tasks.
 
 Hover over the sidebar rings to see your plan, remaining allowance, credit balance, reset times and reset cards. Click a ring to configure **自动选择** (Automatic selection) or customize your background and task bar under **外观与布局** (Appearance and layout). The hover panel's usage-menu button preserves the native menu and its management actions.
 
@@ -34,6 +34,34 @@ Click a tab at the bottom of the window to open the task through the Codex sideb
 Click the usage ring and open **外观与布局 → 底部任务栏 · 项目分组**, or use the settings button at the right end of the bar. Choose **仅有任务时** (default, hide empty projects), **项目常显** (show all projects) or **关闭标签栏** (hide the bar). Click a project name in the bottom bar to start a new chat. When the sidebar lists that project, it scrolls into view and is briefly highlighted. Click a task title to resume the existing chat.
 
 Right-click a project name or focus it and press Shift+F10. Choose **固定到底栏** to pin the project or **取消固定** to unpin it. Pinned projects stay on the left in pin order and scroll independently. You can also right-click a project in the sidebar and choose **固定到底栏** or **取消底栏固定**, independently of the built-in Pin action. This works even for empty projects. Pinning from the sidebar when the bar is off re-enables **仅有任务时**.
+
+## One-click model, effort and speed selection
+
+<img src="https://raw.githubusercontent.com/tccpc/codex-ringside/main/docs/images/quick-picker.png" width="856" alt="Effort-first, scale, minimal and model-first layouts with sample data">
+
+The shortcut bar shows model names, versions, effort and speed. Click another model to keep the current effort or click a level to keep the current model. By default, the native button collapses to **…**. Click it to open the original Codex menu.
+
+**To change both settings, hover over a model name or click the highlighted model, then click a level in the desired model's row.** With the current model focused, press Enter to open the list, use the arrow keys to move, then press Enter to select or Escape to dismiss.
+
+The grid lists models and versions down the left and effort levels across the top. A blue check marks the current pair. Hover over a dot to preview the level and click anywhere in the cell to select it. A dash marks an unavailable combination. Codex still handles any required Ultra confirmation. As space shrinks, the bar collapses to leave room for native controls.
+
+**One lightning bolt selects Fast and two select Ultra Fast.** Click the active icon again to restore Standard. If the current model lacks a speed, hover over the dimmed icon to see a compatible model at the current effort. Click the named combination at the bottom of the menu to switch both. Acceleration can use more quota. Ultra Fast is independent of Ultra reasoning effort.
+
+Manual choices apply to the current draft or thread and take priority over automatic selection. Global defaults stay unchanged. The bar works with automatic selection off.
+
+Click the usage ring and open **外观与布局 → 模型与强度快捷栏**. The layout changes immediately and persists across restarts without changing your model, effort or speed.
+
+| Layout | Controls |
+|---|---|
+| 强度优先 (default) | Click an effort on the left, speed in the middle or model on the right. Unavailable levels are dimmed. |
+| 刻度 | Hover to preview, then click or drag to a stop. Press Escape or release outside the scale to cancel. |
+| 极简 | Hover over or click the current effort or model to reveal the other choices. |
+| 模型优先 | Keep the original order of model, effort and speed. |
+
+Both display switches are on by default.
+
+- Turn off **精简原生模型按钮** to restore the original model name, effort and speed icon while keeping the shortcuts.
+- Turn off **模型与强度快捷栏** to use only the native controls. Re-enabling the bar restores your previous compact button preference.
 
 ## Automatic reasoning effort, model and speed for new tasks
 

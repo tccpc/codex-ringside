@@ -1,19 +1,9 @@
-// Choose a draft-local execution model and speed. The judge can only suggest
-// difficulty. All model IDs, tier permissions and effort bounds come from the
-// user's settings and the live native picker.
-function ringsideTaskChoice({ picker, entries, prefs, levels, difficulty, desired }) {
+// The shortcut bar and automatic routing share the native availability checks.
+// Only automatic routing applies the user's difficulty range and model bounds.
+function ringsidePickerCatalog(picker, entries, levels) {
   const { model, powerSelections } = picker;
-  const group = difficulty === 'low' ? 'simple' : difficulty === 'medium' ? 'regular' : 'complex';
-  const bounded = prefs.autoModel && (prefs.modelMin || prefs.modelMax);
-  const targets = prefs.autoModel
-    ? ringsideModelCandidates(prefs[group + 'Model'], prefs.modelMin, prefs.modelMax) : [];
-  // Without bounds keep the existing fallback to the current model. With
-  // bounds it can only be used if the interval itself includes it.
-  if (!bounded && !targets.includes(model)) targets.push(model);
-  const range = levels.slice(levels.indexOf(prefs.effortMin), levels.indexOf(prefs.effortMax) + 1);
   const visible = entries.find(value => value instanceof Set && value.size &&
     [...value].every(id => levels.includes(id) || ['none', 'minimal', 'persistent'].includes(id)));
-  const speed = entries.find(item => item?.serviceTierSettings && item.serviceTierAccess);
 
   function candidate(target) {
     if (target === model) return picker.models?.find(item => item.model === model);
@@ -32,10 +22,7 @@ function ringsideTaskChoice({ picker, entries, prefs, levels, difficulty, desire
 
   function supported(info) {
     if (!info) return [];
-    return range.filter(level => {
-      // Ultra can delegate work and may require native confirmation. Never
-      // promote an unavailable single-agent effort to Ultra by proximity.
-      if (level === 'ultra' && desired !== 'ultra' && prefs.effortMin !== 'ultra') return false;
+    return levels.filter(level => {
       if (!info.supportedReasoningEfforts?.some(option => option.reasoningEffort === level)) return false;
       const preset = powerSelections.find(item => item.model === info.model && item.reasoningEffort === level);
       if (preset?.isLocked || preset?.isCurrentOnly || preset?.disabled || preset?.disabledReason != null) return false;
@@ -50,10 +37,30 @@ function ringsideTaskChoice({ picker, entries, prefs, levels, difficulty, desire
     });
   }
 
+  return { candidate, supported };
+}
+
+// Choose a draft-local execution model and speed. The judge can only suggest
+// difficulty. All model IDs, tier permissions and effort bounds come from the
+// user's settings and the live native picker.
+function ringsideTaskChoice({ picker, entries, prefs, levels, difficulty, desired }) {
+  const { model } = picker;
+  const group = difficulty === 'low' ? 'simple' : difficulty === 'medium' ? 'regular' : 'complex';
+  const bounded = prefs.autoModel && (prefs.modelMin || prefs.modelMax);
+  const targets = prefs.autoModel
+    ? ringsideModelCandidates(prefs[group + 'Model'], prefs.modelMin, prefs.modelMax) : [];
+  // Without bounds keep the existing fallback to the current model. With
+  // bounds it can only be used if the interval itself includes it.
+  if (!bounded && !targets.includes(model)) targets.push(model);
+  const range = levels.slice(levels.indexOf(prefs.effortMin), levels.indexOf(prefs.effortMax) + 1);
+  const speed = entries.find(item => item?.serviceTierSettings && item.serviceTierAccess);
+  const { candidate, supported } = ringsidePickerCatalog(picker, entries, levels);
   let info, options = [];
   for (const target of targets) {
     info = candidate(target);
-    options = supported(info);
+    // Never promote an unavailable single-agent effort to Ultra by proximity.
+    options = supported(info).filter(level => range.includes(level) &&
+      (level !== 'ultra' || desired === 'ultra' || prefs.effortMin === 'ultra'));
     if (options.length) break;
   }
   if (!options.length) return null;

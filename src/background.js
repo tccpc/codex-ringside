@@ -1,6 +1,6 @@
 // Runs inside the Codex renderer. Must stay self-contained: cdp.cjs injects this file as text.
 function installCodexRingsideBackground() {
-  const VERSION = 21;
+  const VERSION = 24;
   const KEY = '__codexRingsideBackground';
   const ATTRIBUTE = 'data-ringside-background';
   const PAGE_LAYER = 'data-ringside-page-layer';
@@ -36,9 +36,10 @@ function installCodexRingsideBackground() {
     return;
   }
   if (window[KEY]) {
-    // Both modules keep a reference to the panel that was active at startup.
+    // These modules keep a reference to the panel that was active at startup.
     // Let the bootstrap rebind them when updating an open Codex window.
     window.__ringsideAutoEffort?.destroy();
+    window.__ringsideQuickPicker?.destroy();
     window.__ringsideTaskTabs?.destroy();
     window[KEY].destroy?.();
   }
@@ -76,6 +77,7 @@ function installCodexRingsideBackground() {
     close: 'M6 6l12 12M18 6 6 18',
     effort: 'M3 17a10 10 0 1 1 18 0M12 14l4.4-5.2M6.4 11.1l1 .5M10 7.8l.35 1M13.5 14a1.5 1.5 0 1 1-3 0 1.5 1.5 0 1 1 3 0Z',
     models: 'm2 7.5 10-5 10 5-10 5zM2 12l10 5 10-5M2 16.5l10 5 10-5',
+    more: 'M4 12a1 1 0 1 0 2 0 1 1 0 1 0-2 0m7 0a1 1 0 1 0 2 0 1 1 0 1 0-2 0m7 0a1 1 0 1 0 2 0 1 1 0 1 0-2 0',
     speed: 'M14 2 4 14h7l-1 8L20 10h-7z',
     theme: 'M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18Zm0 0v18M15 7v10M18 10v4',
     image: 'M5 3h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2V5q0-2 2-2ZM3 17l5-5 4 4 5-6 4 5M10 8a1.5 1.5 0 1 1-3 0 1.5 1.5 0 1 1 3 0Z',
@@ -264,8 +266,47 @@ function installCodexRingsideBackground() {
     return { wrapper, select };
   }
 
+  function settingSwitch(label, icon, onClick) {
+    const node = button('ringside-switch', label, onClick);
+    node.prepend(symbol(icon));
+    node.append(element('ringside-knob', null, 'span'));
+    node.setAttribute('role', 'switch');
+    return node;
+  }
+
+  const quickSettings = element('ringside-section');
+  const quickSwitch = settingSwitch('模型与强度快捷栏', 'models', () => {
+    adjust({ quickPicker: config.quickPicker === false });
+    flush();
+  });
+  const compactOptions = element('ringside-group');
+  const quickLayouts = segmented('快捷栏布局', [
+    ['effort', '强度优先'], ['scale', '刻度'], ['minimal', '极简'], ['model', '模型优先']
+  ], quickPickerLayout => {
+    adjust({ quickPickerLayout });
+    flush();
+  });
+  const layoutHelp = {
+    effort: '左侧点选强度，右侧切换模型。悬停在模型名上可同时选择两项。',
+    scale: '悬停预览强度，点击刻度或拖动后松开即可选定。',
+    minimal: '只显示当前强度和模型。悬停或点击可展开选项。',
+    model: '沿用原来的顺序，从左到右依次是模型、思考强度和速度。'
+  };
+  const layoutHint = element('ringside-effort-hint');
+  layoutHint.id = 'ringside-quick-layout-hint';
+  quickLayouts.group.setAttribute('aria-describedby', layoutHint.id);
+  const compactSwitch = settingSwitch('精简原生模型按钮', 'more', () => {
+    adjust({ compactModelButton: config.compactModelButton === false });
+    flush();
+  });
+  const compactHint = element('ringside-effort-hint', '开启后原生按钮只显示「…」。关闭后恢复模型名、强度和加速图标。');
+  compactHint.id = 'ringside-compact-model-hint';
+  compactSwitch.setAttribute('aria-describedby', compactHint.id);
+  compactOptions.append(quickLayouts.group, layoutHint, compactSwitch, compactHint);
+  quickSettings.append(quickSwitch, compactOptions);
+
   function effortToggle(label, key, icon) {
-    const node = button('ringside-switch', label, () => {
+    const node = settingSwitch(label, icon, () => {
       adjust({ [key]: config[key] !== true });
       flush();
       if (config[key]) {
@@ -275,9 +316,6 @@ function installCodexRingsideBackground() {
         effortSettings.scrollTop += Math.max(0, bottom - effortSettings.getBoundingClientRect().bottom + 4);
       }
     });
-    node.prepend(symbol(icon));
-    node.append(element('ringside-knob', null, 'span'));
-    node.setAttribute('role', 'switch');
     return node;
   }
 
@@ -442,7 +480,7 @@ function installCodexRingsideBackground() {
   const pickMissingImage = button('ringside-action', '选择图片', () => fileInput.click());
   const backgrounds = element('ringside-group');
   backgrounds.append(sectionTitle('背景', 'image'), sources.group, pickMissingImage, imageControls, effectControls, hint);
-  appearance.append(themeControls, backgrounds, taskSettings, fileInput);
+  appearance.append(themeControls, quickSettings, backgrounds, taskSettings, fileInput);
 
   const style = element('', null, 'style');
   style.id = 'codex-ringside-background-style';
@@ -872,6 +910,12 @@ function installCodexRingsideBackground() {
     panelNotice.hidden = !notice;
     if (panelNotice.textContent !== (notice ?? '')) panelNotice.textContent = notice ?? '';
     themeControls.hidden = theme === null;
+    quickSwitch.setAttribute('aria-checked', String(config.quickPicker !== false));
+    compactOptions.hidden = config.quickPicker === false;
+    const layout = config.quickPickerLayout ?? 'effort';
+    for (const [name, node] of quickLayouts.buttons) node.setAttribute('aria-checked', String(name === layout));
+    if (layoutHint.textContent !== layoutHelp[layout]) layoutHint.textContent = layoutHelp[layout];
+    compactSwitch.setAttribute('aria-checked', String(config.compactModelButton !== false));
     for (const [name, node] of themes.buttons) node.setAttribute('aria-checked', String(name === theme));
     for (const [name, node] of sources.buttons) node.setAttribute('aria-checked', String(name === source));
     for (const [mode, node] of taskModes.buttons) {
@@ -908,6 +952,8 @@ function installCodexRingsideBackground() {
 
   function render() {
     window.__ringsideTaskTabs?.configure(config.taskTabs);
+    window.__ringsideQuickPicker?.configure(config.quickPicker !== false, config.compactModelButton !== false,
+      config.quickPickerLayout ?? 'effort');
     const nextJudge = config.autoEffort === true ? config.effortJudge ?? '' : '';
     if (activeJudge !== nextJudge) effortMessage = '';
     activeJudge = nextJudge;
@@ -1277,6 +1323,9 @@ function installCodexRingsideBackground() {
     place,
     notify,
     getTaskTabs: () => config.taskTabs,
+    getQuickPicker: () => config.quickPicker !== false,
+    getQuickPickerLayout: () => config.quickPickerLayout ?? 'effort',
+    getCompactModelButton: () => config.compactModelButton !== false,
     setTaskTabs,
     getAutoEffort: () => config.autoEffort === true,
     getEffortSettings,

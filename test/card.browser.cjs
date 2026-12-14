@@ -2235,6 +2235,111 @@ test('quick picker follows the native selection and never reverts a change durin
   assert.equal(await page.locator(quick).count(), 0);
 });
 
+test('sending a message keeps the bar and meter still while the native picker is temporarily unavailable', async () => {
+  await mountDraft(false, models);
+  await layoutQuickPicker(true);
+  await moreModels().click();
+  await grid().waitFor();
+  const frames = await page.evaluate(async () => {
+    const { button, root, selection, picker } = window.nativeDraft;
+    const host = root.querySelector('[data-ringside-quick-picker]');
+    const bar = host.shadowRoot.querySelector('.bar');
+    const meter = root.querySelector('[role=img]');
+    const sample = () => [bar.getBoundingClientRect().x, bar.offsetWidth, meter.getBoundingClientRect().x, button.offsetWidth];
+    const frames = [sample()];
+    const paint = () => new Promise(resolve => requestAnimationFrame(() => { frames.push(sample()); resolve(); }));
+    root.querySelector('#send').addEventListener('click', () => { button.disabled = true; });
+    root.querySelector('#send').click();
+    await paint();
+    await paint();
+    button.disabled = false;
+    selection.modelSettings.isLoading = true;
+    delete button.dataset.selectedReasoningEffort;
+    await paint();
+    await paint();
+    button.dataset.selectedReasoningEffort = picker.reasoningEffort;
+    selection.modelSettings.isLoading = false;
+    picker.serviceTierOptionsLoading = true;
+    await paint();
+    await paint();
+    bar.querySelector('.level[data-effort=high]').click();
+    // Only the React state changes when loading finishes.
+    picker.serviceTierOptionsLoading = false;
+    return frames;
+  });
+  for (const frame of frames.slice(1)) assert.deepEqual(frame, frames[0]);
+  assert.equal(await grid().isVisible(), false);
+  assert.deepEqual(await effortCalls(), []);
+  await quickBar().locator('.level[data-effort=high]').click();
+  await awaitEffort('high');
+  assert.equal((await effortCalls()).length, 1);
+});
+
+test('the first message can replace the entire composer without a frame of the native model label', async () => {
+  await mountDraft(false, models);
+  await layoutQuickPicker();
+  const frames = await page.evaluate(async () => {
+    const { button, root, owner, selection } = window.nativeDraft;
+    const paint = () => new Promise(resolve => requestAnimationFrame(resolve));
+    const next = root.cloneNode(true);
+    next.querySelector('[data-ringside-quick-picker]').remove();
+    next.dataset.composerPlacement = 'thread';
+    const replacement = next.querySelector('[data-composer-navigation-target=reasoning]');
+    replacement.removeAttribute('title');
+    const sample = () => [replacement.offsetWidth, !!next.querySelector('[data-ringside-quick-picker]')?.shadowRoot?.querySelector('.bar')?.offsetWidth];
+    const frames = [];
+    root.remove();
+    await paint();
+    document.querySelector('main').append(next);
+    await paint();
+    frames.push(sample());
+    replacement.__reactFiber$fixture = button.__reactFiber$fixture;
+    owner.return.stateNode = next;
+    owner.memoizedProps.conversationId = owner.updateQueue.memoCache.data[0][1].conversationId = 'new-thread';
+    owner.updateQueue.memoCache.data[1] = [];
+    selection.modelSettings.isLoading = true;
+    await paint();
+    frames.push(sample());
+    selection.modelSettings.isLoading = false;
+    return frames;
+  });
+  assert.deepEqual(frames, [[28, true], [28, true]]);
+  assert.deepEqual(await effortCalls(), []);
+  await quickBar().locator('.level[data-effort=high]').click();
+  assert.deepEqual(await effortCalls(), [[models.regularModel, 'high', { persistAsDefault: false }]]);
+  assert.equal(await page.locator(quick).count(), 1);
+});
+
+test('a permanently unavailable picker restores the native label and opt-out cancels a pending handoff', async () => {
+  const epoch = Date.now();
+  await page.clock.install({ time: epoch });
+  await page.clock.pauseAt(epoch + 1000);
+  await mountDraft(false, models);
+  await layoutQuickPicker(true);
+  const native = page.locator('[data-composer-navigation-target=reasoning]');
+  const width = () => native.evaluate(node => node.offsetWidth);
+  const disable = disabled => page.evaluate(disabled => {
+    window.nativeDraft.button.disabled = disabled;
+    window.__ringsideQuickPicker.place();
+  }, disabled);
+  await disable(true);
+  await page.clock.runFor(900);
+  assert.equal(await width(), 28);
+  assert.equal(await page.locator(quick).evaluate(host => host.inert), true);
+  await page.clock.runFor(700);
+  assert.equal(await width(), 132);
+  assert.equal(await page.locator(quick).count(), 0);
+  await disable(false);
+  assert.equal(await width(), 28);
+  await disable(true);
+  await page.evaluate(() => window.__ringsideQuickPicker.configure(false));
+  assert.equal(await width(), 132);
+  await disable(false);
+  await page.clock.runFor(2000);
+  assert.equal(await page.locator(quick).count(), 0);
+  assert.deepEqual(await effortCalls(), []);
+});
+
 test('layout settings reorder real buttons, persist on reinjection and never change the selection', async () => {
   await mountDraft(false, models);
   await layoutQuickPicker();

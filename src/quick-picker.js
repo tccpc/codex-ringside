@@ -39,14 +39,16 @@ function ringsideQuickOptions(button) {
 function ringsideQuickSpeeds({ picker, entries }, rows, current, effort) {
   const speed = entries.find(item => item?.serviceTierSettings && item.serviceTierAccess);
   const settings = speed?.serviceTierSettings;
-  if (!settings || speed.hasManagedNewThreadServiceTier || picker.serviceTierOptionsLoading ||
-      settings.isLoading || settings.pendingServiceTier != null || typeof picker.onSelectServiceTier !== 'function' ||
+  // null means the tier list is in flight. An unavailable tier list is
+  // undefined and should disappear immediately when access changes.
+  if (picker.serviceTierOptionsLoading || settings?.isLoading || settings?.pendingServiceTier != null) return null;
+  if (!settings || speed.hasManagedNewThreadServiceTier || typeof picker.onSelectServiceTier !== 'function' ||
       !Array.isArray(picker.serviceTierOptions) || !Array.isArray(settings.availableOptions)) return;
 
   const idOf = value => value === 'priority' ? 'fast' :
     [null, 'standard', 'default'].includes(value) ? 'standard' : value;
   const selected = idOf(picker.selectedServiceTier);
-  if (selected !== idOf(settings.selectedServiceTier)) return;
+  if (selected !== idOf(settings.selectedServiceTier)) return null;
   const enabled = item => item && !item.disabled && !item.hidden && !item.isLocked &&
     !item.isCurrentOnly && item.disabledReason == null;
   const offered = value => [picker.serviceTierOptions, settings.availableOptions].every(options =>
@@ -83,7 +85,7 @@ function ringsideQuickSpeeds({ picker, entries }, rows, current, effort) {
 
 function installRingsideQuickPicker(settings) {
   const KEY = '__ringsideQuickPicker';
-  const VERSION = 7;
+  const VERSION = 8;
   if (window[KEY]?.version === VERSION) return window[KEY].place();
   window[KEY]?.destroy?.();
 
@@ -102,7 +104,8 @@ function installRingsideQuickPicker(settings) {
   // accessible name. Scope the visual change to our immediate sibling so
   // removing or remounting the bar also restores the original automatically.
   const nativeStyle = element('style', '');
-  const trigger = '[data-ringside-quick-picker][data-condensed] + ' + RINGSIDE_PICKER;
+  // Codex can briefly remove the selected effort attribute on send.
+  const trigger = '[data-ringside-quick-picker][data-condensed] + ' + RINGSIDE_MODEL_BUTTON;
   const triggerSize = 28;
   nativeStyle.textContent = `
     ${trigger} {
@@ -603,31 +606,90 @@ function installRingsideQuickPicker(settings) {
 
   const resize = new ResizeObserver(schedule);
   const changes = new MutationObserver(schedule);
-  function detach() {
+  // A first send can replace the entire home composer with a thread composer.
+  // Re-anchor before the next paint instead of waiting for a focus event or poll.
+  const mounts = new MutationObserver(records => {
+    if (!anchor?.isConnected || host.nextElementSibling !== anchor || records.some(r => r.type === 'attributes')) place();
+  });
+  const pageFlags = ['data-app-shell-active-page', 'aria-hidden', 'inert', 'hidden'];
+  function unbind() {
     close();
     changes.disconnect();
+    mounts.disconnect();
     resize.disconnect();
     condense(false);
     host.remove();
-    anchor = scope = signature = null;
+    anchor = space = null;
+  }
+
+  function bind(button, root) {
+    if (anchor === button && host.nextElementSibling === button) return;
+    unbind();
+    anchor = button;
+    anchor.before(host);
+    resize.observe(root);
+    resize.observe(anchor);
+    resize.observe(anchor.parentElement);
+    changes.observe(anchor, { attributes: true, childList: true, subtree: true, characterData: true });
+    // Watch only the direct children along the path to the button, not edits
+    // inside the transcript or composer.
+    for (let node = anchor.parentElement; node; node = node.parentElement) {
+      mounts.observe(node, { childList: true, attributeFilter: pageFlags });
+    }
+  }
+
+  let retry, deadline;
+  function resume() {
+    clearTimeout(retry);
+    retry = deadline = null;
+    if (host.inert) host.inert = false;
+  }
+  function detach() {
+    resume();
+    unbind();
+    scope = signature = null;
+  }
+
+  // A send temporarily disables the picker and reloads its model and tiers.
+  // Keep only the last rendered controls, inert, for a bounded handoff. Never
+  // cache a selection handler or extend the deadline on repeated mutations.
+  function hold(button) {
+    if (!signature || (bar.hidden && !deadline)) return false;
+    const now = performance.now();
+    deadline ??= now + 1500;
+    if (now >= deadline) return false;
+    if (!host.inert) {
+      close();
+      host.inert = true;
+    }
+    if (button) {
+      const root = button.closest(RINGSIDE_COMPOSER);
+      if (!root) return false;
+      bind(button, root);
+      positionBar(root);
+    } else if (anchor) {
+      unbind();
+      // Only during a gap between composers, catch the new button even
+      // when its ancestors and the button are inserted in separate commits.
+      mounts.observe(document, { childList: true, subtree: true, attributeFilter: pageFlags });
+    }
+    retry ??= setTimeout(() => { retry = null; place(); }, Math.min(64, deadline - now));
+    return true;
   }
 
   function place() {
     if (!enabled || window[KEY] !== api) return;
     try {
-      const button = [...document.querySelectorAll(RINGSIDE_PICKER)].find(node =>
-        node.checkVisibility({ visibilityProperty: true }) && !node.closest('[inert],[aria-hidden=true],[data-app-shell-active-page=false]'));
+      const button = [...document.querySelectorAll(RINGSIDE_MODEL_BUTTON)].find(node =>
+        node.checkVisibility({ visibilityProperty: true }) && !node.closest('[inert],[hidden],[aria-hidden=true],[data-app-shell-active-page=false]'));
       const state = ringsideQuickOptions(button);
+      if ((!state || (state.speeds === null && speedBar.childElementCount)) && hold(button)) return;
       if (!state) return detach();
-      if (anchor !== button || scope !== state.scope || host.nextElementSibling !== button) {
-        detach();
-        anchor = button;
+      resume();
+      bind(button, state.root);
+      if (scope !== state.scope) {
+        signature = null;
         scope = state.scope;
-        anchor.before(host);
-        resize.observe(state.root);
-        resize.observe(anchor);
-        resize.observe(anchor.parentElement);
-        changes.observe(anchor, { attributes: true, childList: true, subtree: true, characterData: true });
       }
       if (state.context.picker.open || button.getAttribute('aria-expanded') === 'true') close();
       render(state);
@@ -646,7 +708,7 @@ function installRingsideQuickPicker(settings) {
     clearTimeout(hover);
     clearTimeout(leave);
     place();
-    if (!anchor || applying.has(scope) || bar.hidden || anchor.getAttribute('aria-expanded') === 'true') return;
+    if (!anchor || host.inert || applying.has(scope) || bar.hidden || anchor.getAttribute('aria-expanded') === 'true') return;
     if (levelsOnly && (layout !== 'minimal' || !effortToggle.offsetWidth)) return;
     if (open() && menu.hasAttribute('data-levels-only') !== levelsOnly) close();
     if (!open()) {
@@ -662,7 +724,7 @@ function installRingsideQuickPicker(settings) {
 
   async function select(item) {
     close();
-    if (!anchor || applying.has(scope) || item.disabled || !shadow.contains(item)) return;
+    if (!anchor || host.inert || applying.has(scope) || item.disabled || !shadow.contains(item)) return;
     const { model, effort, speed } = item.dataset;
     const state = ringsideQuickOptions(anchor);
     if (!state || state.scope !== scope || anchor.getAttribute('aria-expanded') === 'true') return;

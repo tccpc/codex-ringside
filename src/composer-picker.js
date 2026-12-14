@@ -1,7 +1,8 @@
 // The DOM can refer to the previous React tree. Resolve the current owner and
 // its selection API again on every action, including after a tab switch.
 const RINGSIDE_COMPOSER = '[data-codex-composer-root]';
-const RINGSIDE_PICKER = 'button[data-composer-navigation-target="reasoning"][data-selected-reasoning-effort]';
+const RINGSIDE_MODEL_BUTTON = 'button[data-composer-navigation-target="reasoning"]';
+const RINGSIDE_PICKER = RINGSIDE_MODEL_BUTTON + '[data-selected-reasoning-effort]';
 const RINGSIDE_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
 
 function ringsideComposerPicker(button, root) {

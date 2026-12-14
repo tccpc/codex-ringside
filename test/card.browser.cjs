@@ -2391,6 +2391,9 @@ test('the scale previews on hover, commits once on release and cancels outside o
   await editor.fill('保留草稿');
   const stop = level => quickBar().locator('.steps [data-effort=' + level + ']');
   const label = quickBar().locator('.scale-label');
+  // The native effort changes immediately. The bar rebuilds its buttons on
+  // the next frame, so wait for that selection before measuring another stop.
+  const selected = level => quickBar().locator('.steps [data-effort=' + level + '][aria-pressed=true]').waitFor();
   const move = async level => {
     const r = await stop(level).boundingBox();
     await page.mouse.move(r.x + r.width / 2, r.y + r.height / 2);
@@ -2403,6 +2406,7 @@ test('the scale previews on hover, commits once on release and cancels outside o
   assert.deepEqual(await effortCalls(), []);
   await page.mouse.up();
   await awaitEffort('xhigh');
+  await selected('xhigh');
   assert.equal(await editor.evaluate(el => document.activeElement === el), true);
   await move('medium');
   await page.mouse.down();
@@ -2417,6 +2421,7 @@ test('the scale previews on hover, commits once on release and cancels outside o
   assert.equal((await effortCalls()).length, 1);
   await stop('medium').click();
   await awaitEffort('medium');
+  await selected('medium');
   await stop('medium').press('ArrowRight');
   await page.keyboard.press('Enter');
   await awaitEffort('high');

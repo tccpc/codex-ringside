@@ -1,7 +1,7 @@
 // Local mode stays in the renderer. Only an explicitly selected judge gets an excerpt.
 function installRingsideAutoEffort(recommend, settings) {
   const KEY = '__ringsideAutoEffort';
-  const VERSION = 11;
+  const VERSION = 12;
   if (window[KEY]?.version === VERSION) return;
   window[KEY]?.destroy?.();
 
@@ -302,6 +302,13 @@ function installRingsideAutoEffort(recommend, settings) {
     configure,
     receive,
     resetJudgments,
+    // Only animate a native selection that matches our latest draft choice.
+    // The toolbar never needs to see the draft text or a pending judgment.
+    isAutomatic(draftKey, model, effort, tier) {
+      const last = automatic.get(draftKey);
+      return !!events && !manual.has(draftKey) && last?.model === model && last.effort === effort &&
+        (last.tier === undefined || speedId(last.tier) === speedId(tier));
+    },
     // Clicking the already selected level also counts as a manual choice.
     // Suppress late replies and edits while Codex confirms the selection.
     beginManual(draftKey) {

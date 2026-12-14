@@ -56,6 +56,7 @@ function ringsideQuickSpeeds({ picker, entries }, rows, current, effort) {
       (option.tier == null || enabled(option.tier))));
   if (!offered(null)) return;
   const choices = [{ id: 'standard', value: null, model: current.model }];
+  const unavailable = [];
   const tiers = row => {
     const list = picker.models.find(info => info.model === row.model)?.serviceTiers;
     return Array.isArray(list) ? list : [];
@@ -70,22 +71,27 @@ function ringsideQuickSpeeds({ picker, entries }, rows, current, effort) {
     } else if (!option && !tiers(current).some(hasId)) {
       // A cross-model shortcut is explicitly named in the menu. Never
       // switch models from an icon, or substitute another effort level.
+      let otherEffort = false;
       for (const row of rows) {
         const tier = tiers(row).find(eligible);
-        if (!tier || !row.levels.includes(effort)) continue;
+        if (!tier) continue;
+        if (!row.levels.includes(effort)) { otherEffort = true; continue; }
         choices.push({ id, value: tier.id, model: row.model, label: row.label });
         break;
       }
+      // Keep a disabled icon when only the effort makes this tier impossible.
+      // It is never an actionable choice, even in the expanded menu.
+      if (otherEffort && !choices.some(choice => choice.id === id)) unavailable.push(id);
     }
   }
-  if (choices.length > 1 && choices.some(choice => choice.id === selected && !choice.label)) {
-    return { selected, choices };
+  if ((choices.length > 1 || unavailable.length) && choices.some(choice => choice.id === selected && !choice.label)) {
+    return { selected, choices, unavailable };
   }
 }
 
 function installRingsideQuickPicker(settings) {
   const KEY = '__ringsideQuickPicker';
-  const VERSION = 8;
+  const VERSION = 9;
   if (window[KEY]?.version === VERSION) return window[KEY].place();
   window[KEY]?.destroy?.();
 
@@ -168,7 +174,18 @@ function installRingsideQuickPicker(settings) {
     .models .more .version { color: inherit; opacity: .84; }
     /* Inset the highlight without reducing the button's hit height. */
     .bar button { box-sizing: border-box; border-block: 2px solid transparent; background-clip: padding-box; }
-    .bar button[aria-pressed=true] { color: var(--accent); background-color: var(--tint); }
+    .bar button[aria-pressed=true] { color: var(--accent); background-color: transparent; }
+    /* The highlights belong to persistent groups. Rebuilding the buttons
+       cannot restart a slide or move a hit target under the pointer. */
+    .bar :is(.models,.steps,.speeds) { position: relative; isolation: isolate; }
+    .bar:not([data-layout=minimal]) .models::after,
+    .bar:not([data-layout=scale]) .steps::after, .bar .speeds::after {
+      content: ""; position: absolute; inset: 2px auto 2px 0; pointer-events: none;
+      transform: translateX(var(--start, 0px)); width: var(--size, 0px);
+      background: var(--tint); border-radius: 7px; z-index: -1;
+    }
+    .bar .speeds::after { background: light-dark(#db84001a, #ffa72921); }
+    .bar .speeds:not(:has([aria-pressed=true]))::after { opacity: 0; }
     .summary { display: none; }
     .bar:not(.small) > div:not(:first-child):not(:empty)::before {
       content: ""; width: 1px; height: 11px; margin: 0 var(--gap);
@@ -176,26 +193,32 @@ function installRingsideQuickPicker(settings) {
     }
     .efforts button { min-width: 28px; }
     .bar .level:disabled { opacity: .32; }
-    .bar:not([data-layout=model]):not(.dense) .model { min-width: 80px; }
+    .bar .model:has(.version) { width: 82px; }
+    .bar.snug .model:has(.version) { width: 76px; }
+    .bar.dense .model:has(.version) { width: 59px; }
     .bar.small { gap: 6px; }
     .bar .speeds:empty { display: none; }
     .bar.snug { --pad: 5px; --gap: 4px; }
     .dense .model svg, .bar.compact .model:not(.more), .bar.small .efforts,
-    .bar.tiny .speeds button[aria-pressed=false], .bar.tiny .speeds:not(:has([aria-pressed=true])) { display: none; }
+    .bar.tiny .speeds button[aria-pressed=false], .bar.tiny .version { display: none; }
+    .bar.tiny .speeds:not(:has([aria-pressed=true])) button:first-child { display: flex; }
     .bar.small .summary { display: inline; }
     .bar.small .more { max-width: 148px; }
+    .bar.small .more:has(.version) { width: 108px; }
+    .bar.tiny .more:has(.version) { width: 86px; }
     .scale-label {
       width: 38px; text-align: center; font-weight: 550; color: var(--accent);
       font-variant-numeric: tabular-nums; pointer-events: none;
     }
     [data-layout=scale] .steps {
-      position: relative; --step: 26px; touch-action: none;
+      --step: 26px; touch-action: none;
       --rail: color-mix(in srgb, var(--ink) 18%, transparent);
+      background: linear-gradient(var(--rail) 0 0) center / calc(100% - var(--step)) 3px no-repeat;
     }
     [data-layout=scale] .steps::before {
       content: ""; position: absolute; inset-inline: calc(var(--step) / 2); height: 3px;
-      background: linear-gradient(to right, var(--accent) var(--fill), var(--rail) var(--fill));
-      border-radius: 2px; pointer-events: none;
+      background: var(--accent); transform: scaleX(var(--fill)); transform-origin: left;
+      border-radius: 2px; pointer-events: none; z-index: -1;
     }
     [data-layout=scale].snug .steps { --step: 22px; }
     [data-layout=scale] .steps .level {
@@ -208,8 +231,10 @@ function installRingsideQuickPicker(settings) {
     }
     [data-layout=scale] .level:disabled { cursor: default; }
     [data-layout=scale] .level[data-filled]::after { background: var(--accent); }
-    [data-layout=scale] .level[data-marker]::after {
-      width: 9px; height: 9px; background: var(--accent);
+    [data-layout=scale] .steps::after {
+      content: ""; position: absolute; left: calc(var(--step) / 2 - 4.5px);
+      width: 9px; height: 9px; border-radius: 50%; background: var(--accent); pointer-events: none;
+      transform: translateX(calc(var(--step) * var(--index)));
       box-shadow: 0 0 0 3px var(--tint), 0 0 0 1px light-dark(#fff, #333);
     }
     [data-layout=scale] .level[aria-pressed=true]:not([data-marker])::after {
@@ -218,7 +243,7 @@ function installRingsideQuickPicker(settings) {
     .bar[data-layout=minimal] .model:not(.more) { display: none; }
     .bar[data-layout=minimal] .more { color: var(--ink); background: transparent; }
     .bar[data-layout=minimal] .more:is(:hover,[aria-expanded=true]) { background-color: var(--hover); }
-    .effort-toggle { color: var(--ink); font-weight: 500; gap: 7px; }
+    .effort-toggle { color: var(--ink); font-weight: 500; gap: 7px; width: 80px; }
     .gauge { display: flex; gap: 2px; align-items: end; height: 12px; }
     .gauge i { width: 2px; border-radius: 2px; background: var(--edge); }
     .gauge i[data-filled] { background: var(--accent); }
@@ -226,10 +251,11 @@ function installRingsideQuickPicker(settings) {
     .speeds [data-speed=ultrafast] svg { width: 18px; }
     .bar .speeds button { width: 24px; padding: 0; }
     .bar .speeds button:disabled { opacity: .42; }
-    .speeds button[aria-pressed=true] { background-color: var(--tint); color: var(--accent); }
+    .menu .speeds button[aria-pressed=true] { background-color: var(--tint); color: var(--accent); }
     .speeds [data-speed]:not([data-speed=standard])[aria-pressed=true] {
-      color: light-dark(#965400, #ffcb74); background-color: light-dark(#db84001a, #ffa72921);
+      color: light-dark(#965400, #ffcb74);
     }
+    .menu .speeds [data-speed]:not([data-speed=standard])[aria-pressed=true] { background-color: light-dark(#db84001a, #ffa72921); }
     .speeds [aria-pressed=true] svg { fill: currentColor; }
     .menu {
       --name-width: 122px; container: quick-choices / inline-size;
@@ -310,6 +336,10 @@ function installRingsideQuickPicker(settings) {
       .menu .speeds > span, .menu .speeds svg { display: none; }
     }
     @media (prefers-reduced-motion: no-preference) {
+      .bar[data-automatic] :is(.models,.steps,.speeds)::after,
+      .bar[data-automatic][data-layout=scale] .steps::before {
+        transition: transform 210ms cubic-bezier(.22,.75,.24,1), width 180ms ease-out, opacity 140ms ease-out;
+      }
       .menu:popover-open { animation: reveal .13s ease-out; }
       @keyframes reveal { from { opacity: .3; translate: 0 3px; } }
     }
@@ -439,18 +469,32 @@ function installRingsideQuickPicker(settings) {
       button.append(title);
       footer.append(button);
     }
-    menu.append(footer);
+    for (const id of speeds.unavailable) {
+      const toggle = element('button', 'speed');
+      toggle.type = 'button';
+      toggle.dataset.speed = id;
+      toggle.disabled = true;
+      toggle.setAttribute('aria-pressed', 'false');
+      toggle.setAttribute('aria-label', speedLabels[id]);
+      toggle.title = '当前思考强度不支持 ' + speedLabels[id];
+      toggle.append(symbol(id));
+      if (id === 'fast') speedBar.prepend(toggle);
+      else speedBar.append(toggle);
+    }
+    if (speeds.choices.length > 1) menu.append(footer);
   }
 
   function previewScale(item) {
     if (layout !== 'scale') return;
+    if (item) bar.removeAttribute('data-automatic');
     const marker = item?.matches('.level:enabled') ? item : steps.querySelector('[aria-pressed=true]');
     if (!marker) return;
     if (marker.hasAttribute('data-marker')) return;
     const buttons = [...steps.children];
     const index = buttons.indexOf(marker);
     scaleLabel.textContent = labels[marker.dataset.effort];
-    steps.style.setProperty('--fill', 100 * index / Math.max(1, buttons.length - 1) + '%');
+    steps.style.setProperty('--index', index);
+    steps.style.setProperty('--fill', index / Math.max(1, buttons.length - 1));
     buttons.forEach((node, i) => {
       node.toggleAttribute('data-marker', node === marker);
       node.toggleAttribute('data-filled', i <= index);
@@ -473,16 +517,24 @@ function installRingsideQuickPicker(settings) {
       return;
     }
     // Keep each effort in the same slot when switching between models.
-    const options = layout === 'model' ? current.levels : levels;
-    steps.replaceChildren(...options.map(level => {
+    steps.replaceChildren(...levels.map(level => {
       const node = choice(current, level, effort === level);
       if (node.disabled) node.textContent = labels[level];
       return node;
     }));
     if (layout === 'scale') {
-      efforts.replaceChildren(scaleLabel, steps);
+      if (scaleLabel.parentNode !== efforts) efforts.replaceChildren(scaleLabel, steps);
       previewScale();
-    } else efforts.replaceChildren(steps);
+    } else if (efforts.firstElementChild !== steps) efforts.replaceChildren(steps);
+  }
+
+  // The button positions are measured after the final responsive layout.
+  // A new automatic choice can retarget an in-flight CSS transition.
+  function highlight(group) {
+    const selected = group.querySelector('[aria-pressed=true]');
+    if (!selected?.offsetWidth) return;
+    group.style.setProperty('--start', selected.offsetLeft + 'px');
+    group.style.setProperty('--size', selected.offsetWidth + 'px');
   }
 
   const signatureOf = ({ current, effort, rows, speeds }) => JSON.stringify([layout, current.model, effort, rows, speeds]);
@@ -490,6 +542,13 @@ function installRingsideQuickPicker(settings) {
     const { rows, current, effort, speeds } = state;
     const next = signatureOf(state);
     if (signature === next) return;
+    const automatic = signature && bar.dataset.layout === layout && !bar.hidden &&
+      window.__ringsideAutoEffort?.isAutomatic?.(state.context.draftKey, current.model, effort,
+        state.context.picker.selectedServiceTier);
+    const modelChanged = more.dataset.model !== current.model;
+    const effortChanged = more.dataset.effort !== effort;
+    bar.toggleAttribute('data-automatic', !!automatic);
+    const previous = signature ? [...models.children].map(button => button.dataset.model) : [];
     signature = next;
     space = null;
     close();
@@ -500,9 +559,14 @@ function installRingsideQuickPicker(settings) {
     }
     // Let the active model open the grid. Only the original Codex menu
     // needs a separate visible trigger.
+    // Codex can move the selected model to the top of its menu. Keep the
+    // two shortcuts in their original slots within the same composer.
     const pinned = rows.slice(0, 2);
     if (!pinned.includes(current)) pinned[1] = current;
+    if (pinned.length === 2 && (pinned[0].model === previous[1] || pinned[1].model === previous[0])) pinned.reverse();
     more.replaceChildren();
+    more.dataset.model = current.model;
+    more.dataset.effort = effort;
     modelLabel(more, current);
     more.append(element('span', 'summary', '· ' + labels[effort]));
     more.setAttribute('aria-label', current.label + ' · ' + labels[effort] + '，展开全部模型与思考强度');
@@ -526,6 +590,14 @@ function installRingsideQuickPicker(settings) {
       menu.append(group);
     }
     renderSpeeds(speeds, effort);
+    if (automatic && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      // Fade only text that actually changes in place. Never fade the bar.
+      const reveal = node => node.animate({ opacity: [.45, 1] }, { duration: 160, easing: 'ease-out' });
+      if (effortChanged && layout === 'scale') reveal(scaleLabel);
+      if (effortChanged && layout === 'minimal') reveal(effortToggle);
+      if (modelChanged && (layout === 'minimal' || bar.classList.contains('compact') ||
+          !previous.includes(current.model))) reveal(more);
+    }
   }
 
   function highlightColumn(item) {
@@ -586,6 +658,7 @@ function installRingsideQuickPicker(settings) {
     const width = compactNative ? triggerSize : rect.width / z;
     const available = Math.floor((rect.right - meterWidth - left) / z - width) - 14;
     if (space !== available) {
+      if (space != null) bar.removeAttribute('data-automatic');
       space = available;
       bar.hidden = false;
       bar.className = 'bar';
@@ -595,6 +668,11 @@ function installRingsideQuickPicker(settings) {
       }
       bar.hidden = bar.offsetWidth > space;
       condense(compactNative && !bar.hidden);
+      if (!bar.hidden) {
+        highlight(models);
+        highlight(speedBar);
+        if (layout === 'model' || layout === 'effort') highlight(steps);
+      }
     }
     if (bar.hidden) return close();
     if (open() && menu.hasAttribute('data-levels-only') && !effortToggle.offsetWidth) close();

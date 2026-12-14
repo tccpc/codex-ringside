@@ -8,6 +8,7 @@
 - 悬停在模型名上，在对应行点选强度即可同时切换两项。手动选择优先于自动选档，只对当前草稿或会话生效。
 - 默认采用「强度优先」布局，左侧选强度，右侧选模型。点击侧栏额度圆环，进入「外观与布局 → 模型与强度快捷栏」，可切换到「刻度」「极简」「模型优先」，也可关闭快捷栏。
 - 原生模型按钮默认精简为「…」，点击仍可打开 Codex 原生菜单。关闭「精简原生模型按钮」可恢复完整显示。
+- 自动切换时，高亮和刻度平滑移到新位置。发送期间保持快捷栏稳定，系统开启「减少动态效果」时跳过动画。
 
 <img src="https://raw.githubusercontent.com/tccpc/codex-ringside/v0.7.0/docs/images/quick-picker.png" width="856" alt="四种快捷栏布局（模拟数据） · Four shortcut bar layouts with sample data">
 
@@ -17,6 +18,7 @@
 - Hover over a model name and pick an effort in the desired row to change both at once. Manual choices take priority over automatic selection and apply only to the current draft or thread.
 - The default layout puts effort on the left and models on the right. Click the sidebar rings and open **外观与布局 → 模型与强度快捷栏** to switch to a scale, a minimal view or a model-first layout, or to turn the bar off.
 - The native **…** button opens the original Codex menu. Turn off **精简原生模型按钮** to bring back its full label and speed icon.
+- The bar stays in place while sending. During automatic selection the highlights and scale glide to the new setting unless Reduce Motion is on.
 
 ## 0.6.0 (2026-12-13)
 

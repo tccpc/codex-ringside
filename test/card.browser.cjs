@@ -1547,6 +1547,9 @@ test('draft routing downgrades unavailable speeds and never moves up to a more e
   await editor.fill('排查崩溃');
   await awaitChoice(models.complexModel, 'high', 'priority');
   await page.evaluate(() => window.setBackground({ allowFast: false }));
+  // Changing preferences re-evaluates the focused draft. Observe that
+  // downgrade before the next edit can replace the scheduled evaluation.
+  await awaitChoice(models.complexModel, 'high', null);
   await editor.fill('增加一个按钮');
   await awaitChoice(models.regularModel, 'medium', null);
   await page.evaluate(model => {
@@ -1556,7 +1559,7 @@ test('draft routing downgrades unavailable speeds and never moves up to a more e
   }, models.complexModel);
   await editor.fill('重构登录服务');
   await awaitChoice(models.complexModel, 'high', null);
-  assert.deepEqual((await effortCalls()).map(([, , options]) => options.serviceTier), ['priority', null, null]);
+  assert.deepEqual((await effortCalls()).map(([, , options]) => options.serviceTier), ['priority', null, null, null]);
 });
 
 test('the two optional switches retain model choices and independent speed permissions', async () => {
@@ -2066,6 +2069,23 @@ test('only an explicitly named speed shortcut switches models, keeping the threa
     [models.regularModel, 'high', { persistAsDefault: false, serviceTier }]));
 });
 
+test('a model switch keeps the speed slot when no Ultra Fast model supports the new effort', async () => {
+  const editor = await mountSixLevelDraft({ effortMax: 'ultra', quickPickerLayout: 'scale' });
+  await page.evaluate(model => {
+    window.nativeDraft.picker.models.find(item => item.model === model).serviceTiers = [{ id: 'priority' }];
+  }, models.complexModel);
+  await layoutQuickPicker();
+  const start = await quickBar().boundingBox();
+  await editor.fill(redesign);
+  await awaitChoice(models.complexModel, 'ultra', 'priority');
+  await quickBar().locator('.steps [data-effort=ultra][aria-pressed=true]').waitFor();
+  assert.deepEqual(await quickBar().boundingBox(), start);
+  assert.equal(await speedShortcut('Ultra Fast').isDisabled(), true);
+  await moreModels().click();
+  assert.equal(await speedMenu().locator('[data-speed=ultrafast]').count(), 0);
+  assert.equal((await effortCalls()).length, 1);
+});
+
 test('quick speed shortcuts reject stale or restricted tiers and support the fast alias', async () => {
   await mountDraft(false, models);
   await layoutQuickPicker();
@@ -2233,6 +2253,72 @@ test('quick picker follows the native selection and never reverts a change durin
     window.__ringsideQuickPicker.place();
   });
   assert.equal(await page.locator(quick).count(), 0);
+});
+
+test('automatic routing slides the active model and scale together without moving buttons or delaying send', async () => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const editor = await mountExecution();
+  await enablePremiumEfforts();
+  await page.evaluate(() => window.setBackground({ quickPickerLayout: 'scale' }));
+  await layoutQuickPicker();
+  const measurements = await editor.evaluate(node => {
+    const bar = document.querySelector('[data-ringside-quick-picker]').shadowRoot.querySelector('.bar');
+    const position = (group, pseudo = '::after') =>
+      new DOMMatrix(getComputedStyle(bar.querySelector(group), pseudo).transform);
+    const measure = () => ({
+      buttons: [...bar.querySelectorAll('button')].map(b => [b.dataset.speed || (b.classList.contains('model') ? b.dataset.model : b.dataset.effort), b.getBoundingClientRect().x]),
+      model: position('.models').e,
+      marker: position('.steps').e,
+      fill: position('.steps', '::before').a
+    });
+    node.focus();
+    const before = measure();
+    node.textContent = '排查登录崩溃';
+    node.dispatchEvent(new InputEvent('input', { bubbles: true }));
+    const accepted = node.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    window.__ringsideQuickPicker.place();
+    // Inspect actual CSS transitions on a single frame, independent of CI load.
+    const animations = bar.getAnimations({ subtree: true });
+    for (const animation of animations) {
+      animation.pause();
+      animation.currentTime = animation.effect.getTiming().duration / 3;
+    }
+    const during = measure();
+    for (const animation of animations) animation.finish();
+    return { before, during, after: measure(), accepted, model: window.nativeDraft.picker.model };
+  });
+  const { before, during, after } = measurements;
+  assert.equal(measurements.accepted, true);
+  assert.equal(measurements.model, models.complexModel);
+  assert.deepEqual(before.buttons, during.buttons);
+  assert.deepEqual(before.buttons, after.buttons);
+  assert.ok(before.model > during.model && during.model > after.model);
+  assert.ok(before.marker < during.marker && during.marker < after.marker);
+  assert.ok(before.fill < during.fill && during.fill < after.fill);
+  assert.equal((await effortCalls()).length, 1);
+
+  await quickBar().locator('.steps [data-effort=low]').click();
+  await quickBar().locator('.steps [data-effort=low][aria-pressed=true]').waitFor();
+  assert.equal(await quickBar().getAttribute('data-automatic'), null);
+});
+
+test('automatic selection respects reduced motion even when Codex reorders the model menu', async () => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const editor = await mountExecution();
+  await layoutQuickPicker();
+  const shortcuts = quickBar().locator('.models .name');
+  const names = await shortcuts.allTextContents();
+  await page.evaluate(() => {
+    const options = window.nativeDraft.picker.modelOptions;
+    [options[0], options[1]] = [options[1], options[0]];
+  });
+  await editor.fill('排查登录崩溃');
+  await quickBar().locator('.more[data-model="gpt-6.3-astra"]').waitFor();
+  assert.deepEqual(await shortcuts.allTextContents(), names);
+  assert.equal(await quickBar().evaluate(bar =>
+    getComputedStyle(bar.querySelector('.models'), '::after').transitionDuration), '0s');
+  assert.equal(await quickBar().evaluate(bar => bar.getAnimations({ subtree: true })
+    .some(animation => animation.transitionProperty === 'transform')), false);
 });
 
 test('sending a message keeps the bar and meter still while the native picker is temporarily unavailable', async () => {

@@ -49,6 +49,8 @@ The grid lists models and versions down the left and effort levels across the to
 
 Manual choices apply to the current draft or thread and take priority over automatic selection. Global defaults stay unchanged. The bar works with automatic selection off.
 
+When automatic selection is enabled, the highlights slide to the new settings. Manual clicks and sending take effect immediately. Ringside skips these transitions when Reduce Motion is on.
+
 Click the usage ring and open **外观与布局 → 模型与强度快捷栏**. The layout changes immediately and persists across restarts without changing your model, effort or speed.
 
 | Layout | Controls |

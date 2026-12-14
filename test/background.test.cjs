@@ -567,3 +567,26 @@ test('picker layouts persist independently of compact mode and reject unsupporte
     assert.deepEqual(await store.commit({ quickPickerLayout }), initial);
   }
 });
+
+test('model shortcut slots persist independently and store only distinct valid IDs', async () => {
+  const { store, root } = harness();
+  const initial = store.read();
+  const receive = createPanelReceiver(store);
+  const pair = ['gpt-6.3-astra', 'gpt-6.2-astra'];
+  await receive({ quickPickerModels: pair });
+  await receive({ quickPicker: false, quickPickerLayout: 'minimal' });
+  const reopened = new BackgroundStore({ root });
+  assert.deepEqual(reopened.config, { ...initial, quickPicker: false, quickPickerLayout: 'minimal', quickPickerModels: pair });
+  await reopened.commit({ quickPicker: true, quickPickerLayout: 'effort' });
+  for (const [value, expected] of [
+    [['', pair[1]], ['', pair[1]]],
+    [[pair[0], pair[0]], [pair[0], '']],
+    [['gpt-cyber', 'gpt-new-model', pair[0]], ['', 'gpt-new-model']],
+    [[pair[0], 'gpt-daybreak'], [pair[0], '']]
+  ]) {
+    assert.deepEqual(await reopened.commit({ quickPickerModels: value }), { ...initial, quickPickerModels: expected });
+  }
+  for (const value of [['', ''], null, pair[0], ['invalid id', [pair[1]]]]) {
+    assert.deepEqual(await reopened.commit({ quickPickerModels: value }), initial);
+  }
+});

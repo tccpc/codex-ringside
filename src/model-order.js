@@ -6,6 +6,12 @@ const RINGSIDE_MODEL_ORDER = Object.freeze([
   'gpt-6-astra', 'gpt-6.2-astra', 'gpt-6.3-astra'
 ]);
 
+// Selectable model IDs can include newer releases outside the bounds list.
+function isRingsideModelId(id) {
+  return typeof id === 'string' && /^gpt-[A-Za-z0-9][A-Za-z0-9._-]{0,123}$/.test(id) &&
+    !/cyber|daybreak/i.test(id);
+}
+
 // Cover gaps in the account or picker catalog without crossing either bound.
 // Stable sort prefers the lower model when two are equally close.
 function ringsideModelCandidates(preferred, min, max) {
@@ -20,5 +26,5 @@ function ringsideModelCandidates(preferred, min, max) {
 }
 
 if (typeof window === 'undefined' && typeof module !== 'undefined') {
-  module.exports = { RINGSIDE_MODEL_ORDER, ringsideModelCandidates };
+  module.exports = { RINGSIDE_MODEL_ORDER, isRingsideModelId, ringsideModelCandidates };
 }

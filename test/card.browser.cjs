@@ -1928,6 +1928,125 @@ test('quick picker shows both versions when two model shortcuts share a family',
   assert.deepEqual(await effortCalls(), [['gpt-6.3-astra', 'medium', { persistAsDefault: false }]]);
 });
 
+const astraPair = [models.complexModel, 'gpt-6.2-astra'];
+const shortcutModels = () => quickBar().locator('.models .model:visible').evaluateAll(nodes =>
+  nodes.map(node => node.dataset.model));
+
+test('switching back to Astra 6.3 keeps Astra 6.2 in its slot ahead of Sol', async () => {
+  await mountDraft(false, { ...models, simpleModel: astraPair[1] });
+  await page.evaluate(id => window.nativeDraft.select('medium', true, id), astraPair[0]);
+  await layoutQuickPicker();
+  assert.deepEqual(await shortcutModels(), [astraPair[0], models.regularModel]);
+  await moreModels().click();
+  await grid().getByRole('button', { name: 'GPT-6.2 Astra · 中', exact: true }).click();
+  await quickBar().locator('.more[data-model="gpt-6.2-astra"]').waitFor();
+  assert.deepEqual(await shortcutModels(), astraPair);
+  for (const id of [astraPair[0], astraPair[1], astraPair[0]]) {
+    await quickBar().locator(`.model[data-model="${id}"]`).click();
+    await quickBar().locator(`.more[data-model="${id}"]`).waitFor();
+    assert.deepEqual(await shortcutModels(), astraPair);
+  }
+  assert.deepEqual(await page.evaluate(() => window.packets), []);
+});
+
+test('automatic model shortcuts favor frequent manual switches across threads without saving history', async () => {
+  await mountDraft(false, { ...models, simpleModel: astraPair[1] });
+  await layoutQuickPicker(true);
+  const choose = async id => {
+    await moreModels().click();
+    await grid().locator(`.model[data-model="${id}"]`).click();
+    await quickBar().locator(`.more[data-model="${id}"]`).waitFor();
+  };
+  await choose(astraPair[1]);
+  await choose(models.regularModel);
+  await choose(astraPair[1]);
+  await choose(astraPair[0]);
+  await choose(models.regularModel);
+  await page.evaluate(() => {
+    const { owner } = window.nativeDraft;
+    owner.memoizedProps.conversationId = owner.updateQueue.memoCache.data[0][1].conversationId = 'thread-b';
+    window.__ringsideQuickPicker.place();
+  });
+  assert.deepEqual(await shortcutModels(), [models.regularModel, astraPair[1]]);
+  assert.deepEqual(await page.evaluate(() => window.packets), []);
+});
+
+test('pinning both model slots keeps a third current model accessible and never changes the draft', async () => {
+  await mountDraft(false, { ...models, simpleModel: astraPair[1] });
+  await enablePremiumEfforts();
+  await layoutQuickPicker();
+  await page.locator('#native-usage').click();
+  const left = page.getByRole('combobox', { name: '左侧常显模型' });
+  const right = page.getByRole('combobox', { name: '右侧常显模型' });
+  assert.equal(await left.inputValue(), '');
+  assert.equal(await right.inputValue(), '');
+  await left.selectOption(astraPair[0]);
+  await right.selectOption(astraPair[1]);
+  assert.deepEqual(await shortcutModels(), [...astraPair, models.regularModel]);
+  assert.equal(await moreModels().getAttribute('data-model'), models.regularModel);
+  await left.selectOption(astraPair[1]);
+  assert.equal(await right.inputValue(), astraPair[0]);
+  assert.deepEqual(await shortcutModels(), [astraPair[1], astraPair[0], models.regularModel]);
+  await right.selectOption(astraPair[1]);
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => window.__ringsideQuickPicker.destroy());
+  await page.evaluate(buildBootstrapScript());
+  for (const [width, expected] of [[600, [astraPair[0], models.regularModel]], [450, [models.regularModel]],
+    [736, [...astraPair, models.regularModel]]]) {
+    await page.evaluate(width => {
+      window.nativeDraft.root.style.width = width + 'px';
+      window.__ringsideQuickPicker.place();
+    }, width);
+    assert.deepEqual(await shortcutModels(), expected);
+  }
+  assert.deepEqual(await effortCalls(), []);
+  await moreModels().press('Enter');
+  assert.equal(await grid().locator('.level[aria-pressed=true]').getAttribute('data-model'), models.regularModel);
+  await page.keyboard.press('Escape');
+  for (const id of [astraPair[1], astraPair[0]]) {
+    await quickBar().locator(`.model[data-model="${id}"]`).click();
+    await quickBar().locator(`.more[data-model="${id}"]`).waitFor();
+    assert.deepEqual(await shortcutModels(), astraPair);
+  }
+  assert.deepEqual(await effortCalls(), [astraPair[1], astraPair[0]].map(id => [id, 'medium', { persistAsDefault: false }]));
+  assert.deepEqual(await page.evaluate(() => window.packets), [
+    [astraPair[0], ''], astraPair, [astraPair[1], astraPair[0]], astraPair
+  ].map(quickPickerModels => ({ quickPickerModels })));
+});
+
+test('pinned models follow native availability, restore in place and collapse in minimal mode', async () => {
+  await mountDraft(false, { ...models, simpleModel: astraPair[1] });
+  await page.evaluate(async pair => {
+    window.nativeDraft.select('medium', true, pair[0]);
+    await window.setBackground({ quickPickerModels: pair });
+  }, astraPair);
+  await layoutQuickPicker(true);
+  const hide = ids => page.evaluate(ids => {
+    window.nativeDraft.picker.hiddenModelIds = ids;
+    window.nativeDraft.picker.modelOptions.reverse();
+    window.__ringsideQuickPicker.place();
+  }, ids);
+  await hide([astraPair[1]]);
+  assert.deepEqual(await shortcutModels(), [astraPair[0], models.regularModel]);
+  await page.locator('#native-usage').click();
+  const right = page.getByRole('combobox', { name: '右侧常显模型' });
+  assert.equal(await right.inputValue(), astraPair[1]);
+  assert.equal(await right.locator('option:checked:disabled').count(), 1);
+  await hide([]);
+  assert.equal(await right.locator('option:checked:enabled').count(), 1);
+  assert.deepEqual(await shortcutModels(), astraPair);
+  await page.getByRole('radio', { name: '极简', exact: true }).click();
+  assert.equal(await right.isVisible(), false);
+  assert.deepEqual(await shortcutModels(), [astraPair[0]]);
+  await page.getByRole('radio', { name: '模型优先', exact: true }).click();
+  assert.deepEqual(await shortcutModels(), astraPair);
+  await right.selectOption('');
+  await page.getByRole('combobox', { name: '左侧常显模型' }).selectOption('');
+  assert.deepEqual(await page.evaluate(() => window.packets.at(-1)), { quickPickerModels: ['', ''] });
+  assert.deepEqual(await shortcutModels(), [astraPair[0], models.regularModel]);
+  assert.deepEqual(await effortCalls(), []);
+});
+
 test('one native more button replaces the duplicate model, effort and speed without losing native input', async () => {
   await mountDraft(false, models);
   await page.evaluate(() => {

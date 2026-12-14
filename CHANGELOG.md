@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.7.1 (2026-12-13)
+
+### 固定快捷栏常用模型
+
+- 修复在两个模型间来回切换时，另一个按钮被原生菜单中的其他型号替换的问题。例如，从 Astra 6.2 切回 Astra 6.3 后，Astra 6.2 仍在原位。
+- 左右两侧默认均为「自动」。需要填补空位时，优先显示本窗口中通过快捷栏手动切换次数较多的模型。关闭窗口后计数清零。
+- 点击侧栏额度圆环，进入「外观与布局 → 模型与强度快捷栏」，可单独固定左侧、右侧或两个位置。重启后保留固定设置，暂不可用的模型恢复后会回到原位。
+
+### Pin your model shortcuts
+
+- Switching back and forth keeps both buttons in place. For example, when you switch from Astra 6.2 back to Astra 6.3, Astra 6.2 stays on the bar.
+- Both slots default to Automatic. When a slot needs filling, the bar favors models you select most often through the shortcuts in this window. Counts reset when you close the window.
+- Click the sidebar rings and open **外观与布局 → 模型与强度快捷栏** to pin one or both slots. Pins survive restarts. Temporarily unavailable models return to their positions when available again.
+
 ## 0.7.0 (2026-12-13)
 
 ### 一键切换模型、思考强度和速度

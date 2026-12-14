@@ -53,6 +53,10 @@ When automatic selection is enabled, the highlights slide to the new settings. M
 
 Click the usage ring and open **外观与布局 → 模型与强度快捷栏**. The layout changes immediately and persists across restarts without changing your model, effort or speed.
 
+**Pin your preferred models** with **左侧常显模型** (left) and **右侧常显模型** (right). For example, pin GPT-6.3 Astra on the left and GPT-6.2 Astra on the right. Pins are saved locally. If you switch to a third model, the bar shows it alongside the pins when space permits and highlights the active model. Temporarily unavailable pins return to their positions when available again.
+
+Both slots default to **自动** (Automatic). Switching between the two shortcuts keeps them in place. When a slot needs filling, the bar favors the models you switch to most often through the shortcuts in this window. The most recent choice wins a tie. Counts stay in memory for the lifetime of the window.
+
 | Layout | Controls |
 |---|---|
 | 强度优先 (default) | Click an effort on the left, speed in the middle or model on the right. Unavailable levels are dimmed. |

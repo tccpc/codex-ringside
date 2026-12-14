@@ -1,6 +1,6 @@
 // Runs inside the Codex renderer. Must stay self-contained: cdp.cjs injects this file as text.
 function installCodexRingsideBackground() {
-  const VERSION = 24;
+  const VERSION = 25;
   const KEY = '__codexRingsideBackground';
   const ATTRIBUTE = 'data-ringside-background';
   const PAGE_LAYER = 'data-ringside-page-layer';
@@ -295,6 +295,24 @@ function installCodexRingsideBackground() {
   const layoutHint = element('ringside-effort-hint');
   layoutHint.id = 'ringside-quick-layout-hint';
   quickLayouts.group.setAttribute('aria-describedby', layoutHint.id);
+  const quickModels = element('ringside-group');
+  const quickModelPair = element('ringside-pair');
+  const quickModelHint = element('ringside-effort-hint');
+  quickModelHint.id = 'ringside-quick-model-hint';
+  const getQuickPickerModels = () => config.quickPickerModels ?? ['', ''];
+  const quickModelFields = ['左侧常显模型', '右侧常显模型'].map((label, index) => {
+    const { wrapper, select } = effortField(label, id => {
+      const pair = [...getQuickPickerModels()];
+      // Picking the other slot's model swaps them in one settings update.
+      if (id && id === pair[1 - index]) pair[1 - index] = pair[index];
+      pair[index] = id;
+      return { quickPickerModels: pair };
+    }, [['', '自动']]);
+    select.setAttribute('aria-describedby', quickModelHint.id);
+    quickModelPair.append(wrapper);
+    return select;
+  });
+  quickModels.append(quickModelPair, quickModelHint);
   const compactSwitch = settingSwitch('精简原生模型按钮', 'more', () => {
     adjust({ compactModelButton: config.compactModelButton === false });
     flush();
@@ -302,7 +320,7 @@ function installCodexRingsideBackground() {
   const compactHint = element('ringside-effort-hint', '开启后原生按钮只显示「…」。关闭后恢复模型名、强度和加速图标。');
   compactHint.id = 'ringside-compact-model-hint';
   compactSwitch.setAttribute('aria-describedby', compactHint.id);
-  compactOptions.append(quickLayouts.group, layoutHint, compactSwitch, compactHint);
+  compactOptions.append(quickLayouts.group, layoutHint, quickModels, compactSwitch, compactHint);
   quickSettings.append(quickSwitch, compactOptions);
 
   function effortToggle(label, key, icon) {
@@ -793,8 +811,7 @@ function installCodexRingsideBackground() {
     const next = new Map();
     const judges = new Set();
     for (const item of Array.isArray(models) ? models : []) {
-      if (typeof item?.id !== 'string' || !/^gpt-[A-Za-z0-9][A-Za-z0-9._-]{0,123}$/.test(item.id) ||
-          /cyber|daybreak/i.test(item.id)) continue;
+      if (!isRingsideModelId(item?.id)) continue;
       const name = typeof item.label === 'string' ? item.label.trim() : '';
       next.set(item.id, name || item.id);
       if (item.canJudge !== false) judges.add(item.id);
@@ -823,8 +840,35 @@ function installCodexRingsideBackground() {
     if (!panel.hidden) renderPanel();
   }
 
-  function showModel(select, id) {
-    const missing = id && !(select === judge.select ? judgeModels : effortModels).has(id);
+  // Use the live composer's own choices, even with automatic effort off.
+  let quickPickerOptions = new Map();
+  function setQuickPickerOptions(rows) {
+    const next = new Map(rows.filter(row => isRingsideModelId(row.model)).map(row => [row.model, row.label]));
+    if (next.size === quickPickerOptions.size && [...next].every(([id, name]) => quickPickerOptions.get(id) === name)) return;
+    quickPickerOptions = next;
+    for (const select of quickModelFields) {
+      resetOptions(select, new Option('自动', ''), ...[...next].map(([id, name]) => new Option(name, id)));
+    }
+    if (!panel.hidden) renderQuickModels();
+  }
+
+  function renderQuickModels() {
+    const pair = getQuickPickerModels();
+    quickModels.hidden = config.quickPickerLayout === 'minimal';
+    let missing = false;
+    for (const [index, select] of quickModelFields.entries()) {
+      if (showModel(select, pair[index], quickPickerOptions)) missing = true;
+      select.disabled = !quickPickerOptions.size && !pair[index];
+    }
+    const hint = missing ? '固定的模型暂不可用，恢复后会自动回到原位。'
+      : !quickPickerOptions.size ? '打开可切换模型的对话后，即可固定常用模型。'
+        : pair.every(Boolean) ? '切换到其他模型时，快捷栏会另外显示当前模型。'
+          : '选择型号即可固定。「自动」优先显示本窗口的常用模型。';
+    if (quickModelHint.textContent !== hint) quickModelHint.textContent = hint;
+  }
+
+  function showModel(select, id, available = effortModels) {
+    const missing = id && !available.has(id);
     const placeholder = select.querySelector('option:disabled');
     if (placeholder && placeholder.value !== id) placeholder.remove();
     if (missing && placeholder?.value !== id) {
@@ -890,7 +934,7 @@ function installCodexRingsideBackground() {
       maximum.select.value = effortMax;
     }
     renderScale(enabled);
-    const missing = showModel(judge.select, effortJudge);
+    const missing = showModel(judge.select, effortJudge, judgeModels);
     const fallback = missing ? '所选模型暂不可用，使用本机规则。' : !judgeModels.size ? '暂未获取到可用的判断模型。' : '';
     const message = (effortJudge && effortMessage) || fallback;
     effortStatus.hidden = !enabled || !message;
@@ -915,6 +959,7 @@ function installCodexRingsideBackground() {
     const layout = config.quickPickerLayout ?? 'effort';
     for (const [name, node] of quickLayouts.buttons) node.setAttribute('aria-checked', String(name === layout));
     if (layoutHint.textContent !== layoutHelp[layout]) layoutHint.textContent = layoutHelp[layout];
+    renderQuickModels();
     compactSwitch.setAttribute('aria-checked', String(config.compactModelButton !== false));
     for (const [name, node] of themes.buttons) node.setAttribute('aria-checked', String(name === theme));
     for (const [name, node] of sources.buttons) node.setAttribute('aria-checked', String(name === source));
@@ -953,7 +998,7 @@ function installCodexRingsideBackground() {
   function render() {
     window.__ringsideTaskTabs?.configure(config.taskTabs);
     window.__ringsideQuickPicker?.configure(config.quickPicker !== false, config.compactModelButton !== false,
-      config.quickPickerLayout ?? 'effort');
+      config.quickPickerLayout ?? 'effort', getQuickPickerModels());
     const nextJudge = config.autoEffort === true ? config.effortJudge ?? '' : '';
     if (activeJudge !== nextJudge) effortMessage = '';
     activeJudge = nextJudge;
@@ -1325,6 +1370,8 @@ function installCodexRingsideBackground() {
     getTaskTabs: () => config.taskTabs,
     getQuickPicker: () => config.quickPicker !== false,
     getQuickPickerLayout: () => config.quickPickerLayout ?? 'effort',
+    getQuickPickerModels,
+    setQuickPickerOptions,
     getCompactModelButton: () => config.compactModelButton !== false,
     setTaskTabs,
     getAutoEffort: () => config.autoEffort === true,

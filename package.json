@@ -1,6 +1,6 @@
 {
   "name": "codex-ringside",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "description": "One-click model, reasoning effort and speed controls, local token usage, allowance rings, project tabs and custom backgrounds for Codex. Unofficial macOS add-on.",
   "license": "MIT",
   "type": "commonjs",

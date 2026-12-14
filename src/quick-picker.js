@@ -91,7 +91,7 @@ function ringsideQuickSpeeds({ picker, entries }, rows, current, effort) {
 
 function installRingsideQuickPicker(settings) {
   const KEY = '__ringsideQuickPicker';
-  const VERSION = 9;
+  const VERSION = 10;
   if (window[KEY]?.version === VERSION) return window[KEY].place();
   window[KEY]?.destroy?.();
 
@@ -199,7 +199,8 @@ function installRingsideQuickPicker(settings) {
     .bar.small { gap: 6px; }
     .bar .speeds:empty { display: none; }
     .bar.snug { --pad: 5px; --gap: 4px; }
-    .dense .model svg, .bar.compact .model:not(.more), .bar.small .efforts,
+    .dense .model svg, .bar.pair .model:not(.more) + .model:not(.more),
+    .bar.compact .model:not(.more), .bar.small .efforts,
     .bar.tiny .speeds button[aria-pressed=false], .bar.tiny .version { display: none; }
     .bar.tiny .speeds:not(:has([aria-pressed=true])) button:first-child { display: flex; }
     .bar.small .summary { display: inline; }
@@ -374,6 +375,8 @@ function installRingsideQuickPicker(settings) {
   let anchor, scope, signature, space, timer, frame, hover, leave, events, enabled, addedTitle;
   let compactNative = true;
   let layout = 'effort';
+  let pins = [];
+  const modelUses = new Map();
   let drag;
   const applying = new Set();
   const open = () => menu.matches(':popover-open');
@@ -537,6 +540,32 @@ function installRingsideQuickPicker(settings) {
     group.style.setProperty('--size', selected.offsetWidth + 'px');
   }
 
+  function modelShortcuts(rows, current, previous) {
+    const byId = new Map(rows.map(row => [row.model, row]));
+    const [left, right] = pins.map(id => byId.get(id));
+    // A third active model is still the grid trigger. Never displace a pin
+    // or claim that one of the two pinned models is active in its place.
+    if (left && right) return left === current || right === current ? [left, right] : [left, right, current];
+    if (left && left !== current) return [left, current];
+    if (right && right !== current) return [current, right];
+
+    // Switching inside a pair must never evict its other member, even if
+    // a different model was used more often in a previous conversation.
+    const visible = previous.map(id => byId.get(id));
+    if (visible.length === 2 && visible.includes(current) && visible.every(Boolean)) return visible;
+
+    // Break ties by most recent manual switch. With no history, keep a
+    // visible model before filling the slot from the native menu.
+    const frequent = [...modelUses.keys()].reverse().sort((a, b) => modelUses.get(b) - modelUses.get(a));
+    const other = [...frequent.map(id => byId.get(id)), ...visible, ...rows].find(row => row && row !== current);
+    if (!other) return [current];
+    if (left) return [current, other];
+    if (right) return [other, current];
+    const pair = rows.filter(row => row === current || row === other);
+    if (pair[0].model === previous[1] || pair[1].model === previous[0]) pair.reverse();
+    return pair;
+  }
+
   const signatureOf = ({ current, effort, rows, speeds }) => JSON.stringify([layout, current.model, effort, rows, speeds]);
   function render(state) {
     const { rows, current, effort, speeds } = state;
@@ -548,7 +577,7 @@ function installRingsideQuickPicker(settings) {
     const modelChanged = more.dataset.model !== current.model;
     const effortChanged = more.dataset.effort !== effort;
     bar.toggleAttribute('data-automatic', !!automatic);
-    const previous = signature ? [...models.children].map(button => button.dataset.model) : [];
+    const previous = signature && !bar.hidden ? [...models.children].map(button => button.dataset.model) : [];
     signature = next;
     space = null;
     close();
@@ -559,18 +588,15 @@ function installRingsideQuickPicker(settings) {
     }
     // Let the active model open the grid. Only the original Codex menu
     // needs a separate visible trigger.
-    // Codex can move the selected model to the top of its menu. Keep the
-    // two shortcuts in their original slots within the same composer.
-    const pinned = rows.slice(0, 2);
-    if (!pinned.includes(current)) pinned[1] = current;
-    if (pinned.length === 2 && (pinned[0].model === previous[1] || pinned[1].model === previous[0])) pinned.reverse();
+    settings.setQuickPickerOptions?.(rows);
+    const shortcuts = modelShortcuts(rows, current, previous);
     more.replaceChildren();
     more.dataset.model = current.model;
     more.dataset.effort = effort;
     modelLabel(more, current);
     more.append(element('span', 'summary', '· ' + labels[effort]));
     more.setAttribute('aria-label', current.label + ' · ' + labels[effort] + '，展开全部模型与思考强度');
-    models.replaceChildren(...pinned.map(row => row === current ? more : choice(row, effort, false, true)));
+    models.replaceChildren(...shortcuts.map(row => row === current ? more : choice(row, effort, false, true)));
     const levels = RINGSIDE_LEVELS.filter(level => rows.some(row => row.levels.includes(level)));
     renderEffort(current, effort, levels);
     const heading = element('div', 'heading');
@@ -662,8 +688,9 @@ function installRingsideQuickPicker(settings) {
       space = available;
       bar.hidden = false;
       bar.className = 'bar';
-      for (const size of ['snug', 'dense', 'compact', 'small', 'tiny']) {
+      for (const size of ['snug', 'dense', 'pair', 'compact', 'small', 'tiny']) {
         if (bar.offsetWidth <= space) break;
+        if (size === 'pair' && models.childElementCount < 3) continue;
         bar.classList.add(size);
       }
       bar.hidden = bar.offsetWidth > space;
@@ -725,6 +752,7 @@ function installRingsideQuickPicker(settings) {
   function detach() {
     resume();
     unbind();
+    if (scope != null) settings.setQuickPickerOptions?.([]);
     scope = signature = null;
   }
 
@@ -834,6 +862,12 @@ function installRingsideQuickPicker(settings) {
       // A single native change preserves confirmations. Omitting serviceTier
       // keeps the native speed, while an explicit null restores Standard.
       applied = await selection.selectComposerModelAndReasoningEffort(model, effort, () => {}, options) !== false;
+      if (applied && model !== state.current.model) {
+        // Window-local only. Reinsert to remember recency without timestamps.
+        const count = modelUses.get(model) ?? 0;
+        modelUses.delete(model);
+        modelUses.set(model, count + 1);
+      }
     } finally {
       finish?.(applied);
       applying.delete(state.scope);
@@ -939,11 +973,15 @@ function installRingsideQuickPicker(settings) {
     }
   });
 
-  function configure(value, compact = compactNative, nextLayout = layout) {
+  function configure(value, compact = compactNative, nextLayout = layout, nextPins = pins) {
     if (!['effort', 'scale', 'minimal', 'model'].includes(nextLayout)) nextLayout = 'effort';
-    const changed = compactNative !== compact || layout !== nextLayout;
+    const pinsChanged = pins[0] !== nextPins[0] || pins[1] !== nextPins[1];
+    const changed = compactNative !== compact || layout !== nextLayout || pinsChanged;
+    // Returning a slot to Automatic should release the old pair immediately.
+    if (pinsChanged) signature = null;
     compactNative = compact;
     layout = nextLayout;
+    pins = nextPins;
     if (changed) {
       // Restore the native width before measuring the remaining space.
       if (!compactNative) condense(false);
@@ -996,5 +1034,6 @@ function installRingsideQuickPicker(settings) {
     }
   };
   window[KEY] = api;
-  configure(settings.getQuickPicker(), settings.getCompactModelButton?.(), settings.getQuickPickerLayout?.());
+  configure(settings.getQuickPicker(), settings.getCompactModelButton?.(), settings.getQuickPickerLayout?.(),
+    settings.getQuickPickerModels?.());
 }

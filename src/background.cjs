@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
-const { RINGSIDE_MODEL_ORDER } = require('./model-order.js');
+const { RINGSIDE_MODEL_ORDER, isRingsideModelId } = require('./model-order.js');
 
 const run = promisify(execFile);
 
@@ -37,7 +37,7 @@ const IMAGE_EDITS = { layout: 'cover', zoom: 100, x: 50, y: 30, crop: null, brig
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
 const EXECUTION_FLAGS = ['autoModel', 'autoSpeed', 'allowFast', 'allowUltrafast'];
 const EXECUTION_MODELS = ['simpleModel', 'regularModel', 'complexModel'];
-const CONFIG_KEYS = ['taskTabs', 'quickPicker', 'quickPickerLayout', 'compactModelButton',
+const CONFIG_KEYS = ['taskTabs', 'quickPicker', 'quickPickerLayout', 'quickPickerModels', 'compactModelButton',
   'autoEffort', 'effortMin', 'effortMax', 'effortJudge',
   ...EXECUTION_FLAGS, ...EXECUTION_MODELS, 'modelMin', 'modelMax',
   'source', 'image', 'transparency', 'blur', ...Object.keys(IMAGE_EDITS)];
@@ -70,6 +70,13 @@ function normalizeTaskTabs(value) {
   return { taskTabs: { mode: value.mode, pinned } };
 }
 
+function normalizeQuickPickerModels(value) {
+  if (!Array.isArray(value)) return {};
+  const left = isRingsideModelId(value[0]) ? value[0] : '';
+  const right = isRingsideModelId(value[1]) && value[1] !== left ? value[1] : '';
+  return left || right ? { quickPickerModels: [left, right] } : {};
+}
+
 function normalizeEffort(raw, changes) {
   // Keep untouched installs on the original preset. Only explicit opt-in enables the feature.
   if (typeof raw?.autoEffort !== 'boolean' && raw?.effortMin == null && raw?.effortMax == null && raw?.effortJudge == null) return {};
@@ -93,8 +100,7 @@ function normalizeExecution(raw, changes) {
   }
   for (const key of EXECUTION_MODELS) {
     const id = raw?.[key];
-    if (typeof id === 'string' && /^gpt-[A-Za-z0-9][A-Za-z0-9._-]{0,123}$/.test(id) &&
-        !/cyber|daybreak/i.test(id)) saved[key] = id;
+    if (isRingsideModelId(id)) saved[key] = id;
   }
   // An empty selection clears just that bound. Keep the three preferences
   // unchanged so widening the interval restores the original choices.
@@ -120,6 +126,7 @@ function normalizeBackground(raw, changes = raw) {
     ...normalizeTaskTabs(raw?.taskTabs),
     ...(raw?.quickPicker === false ? { quickPicker: false } : {}),
     ...(['scale', 'minimal', 'model'].includes(raw?.quickPickerLayout) ? { quickPickerLayout: raw.quickPickerLayout } : {}),
+    ...normalizeQuickPickerModels(raw?.quickPickerModels),
     ...(raw?.compactModelButton === false ? { compactModelButton: false } : {}),
     ...normalizeEffort(raw, changes),
     ...normalizeExecution(raw, changes),

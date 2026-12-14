@@ -1028,20 +1028,26 @@ test('automatic effort waits for the picker and uses the current React tree afte
 
 test('automatic effort rechecks navigation and cancels pending work on disable and uninstall', async () => {
   const editor = await mountDraft();
+  // Keep the pending edit from firing between Playwright calls on slow runners.
+  const epoch = Date.now();
+  await page.clock.install({ time: epoch });
+  await page.clock.pauseAt(epoch + 1000);
   await editor.fill('排查崩溃');
   await page.evaluate(() => { window.nativeDraft.root.dataset.composerPlacement = 'thread'; });
-  await page.waitForTimeout(250);
+  await page.clock.runFor(250);
+  assert.deepEqual(await effortCalls(), []);
   await page.evaluate(() => { window.nativeDraft.root.dataset.composerPlacement = 'home'; });
   await editor.fill('修改错别字');
   await page.evaluate(() => window.setBackground({ autoEffort: false }));
-  await page.waitForTimeout(250);
+  await page.clock.runFor(250);
   assert.deepEqual(await effortCalls(), []);
   await page.evaluate(() => window.setBackground({ autoEffort: true }));
+  await page.clock.runFor(250);
   await awaitEffort('low');
   await editor.fill('排查崩溃');
   await page.evaluate(() => window.__ringsideAutoEffort.destroy());
   await editor.fill('给首页增加一个按钮');
-  await page.waitForTimeout(250);
+  await page.clock.runFor(250);
   assert.equal((await effortCalls()).length, 1);
 });
 

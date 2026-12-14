@@ -48,7 +48,7 @@ function startWatcher({ root, settings, log }) {
 
   const adapter = {
     snapshot: () => native('snapshot'),
-    quit: (app, stamp) => native('quit', app.pid, app.key, stamp),
+    quit: (app, stamp, frontmost) => native('quit', app.pid, app.key, stamp, frontmost),
     launch: () => native('launch', CDP_PORT),
     show: (app, stamp, frontmost) => native('show', app.pid, app.key, stamp, frontmost),
     portInUse,
@@ -58,7 +58,7 @@ function startWatcher({ root, settings, log }) {
       const temp = `${stateFile}.tmp`;
       fs.writeFileSync(temp, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
       fs.renameSync(temp, stateFile);
-      log(`startup: ${event}${details.reason ? ` (${details.reason})` : ''}`);
+      log(`startup: ${event}${details.reason ? ` (${details.reason})` : ''}${details.desktopUpdate ? ' [desktop-update]' : ''}`);
     }
   };
 

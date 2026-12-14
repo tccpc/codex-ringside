@@ -214,6 +214,7 @@ test('tooltip fits a small viewport in both themes and Escape returns keyboard f
     await hover();
     const rect = await page.locator('#codex-ringside-tooltip').boundingBox();
     assert.ok(rect.x >= 0 && rect.y >= 0 && rect.x + rect.width <= 320 && rect.y + rect.height <= 320);
+    assert.ok(rect.y + rect.height < (await page.locator('#native-usage').boundingBox()).y);
     await page.locator('#codex-ringside-tooltip').getByRole('button', { name: '背景设置' }).focus();
     await page.keyboard.press('Escape');
     assert.equal(await page.locator('#codex-ringside-tooltip').isVisible(), false);
@@ -823,4 +824,992 @@ test('project clicks locate the correct sidebar header after remount and leave t
   await page.waitForTimeout(650);
   assert.equal(await sidebar.evaluate(node => node.scrollTop), 0);
   assert.equal(await page.locator('[data-ringside-located]').count(), 0);
+});
+
+// Match the Codex home editor and the native picker's draft-specific API.
+// A normal menu click could save a new default, so keep that path observable.
+async function mountDraft(enabled = true, catalog = null) {
+  page.setDefaultTimeout(3000);
+  await page.evaluate(buildBootstrapScript());
+  await page.evaluate(async ({ enabled, catalog }) => {
+    if (enabled) await window.setBackground({ autoEffort: true });
+    const root = document.createElement('div');
+    root.dataset.codexComposerRoot = '';
+    root.dataset.composerPlacement = 'home';
+    root.innerHTML = `<div data-codex-composer="true" class="ProseMirror" contenteditable="true"></div>
+      <button data-composer-navigation-target="reasoning" data-selected-reasoning-effort="medium">中</button>
+      <button id="send">发送</button>`;
+    document.querySelector('main').append(root);
+    const button = root.querySelector('button');
+    const calls = [];
+    const model = catalog?.regularModel ?? 'test-model';
+    const supportedReasoningEfforts = ['low', 'medium', 'high', 'xhigh'].map(reasoningEffort => ({ reasoningEffort }));
+    const picker = {
+      model, reasoningEffort: 'medium', models: [{ model, supportedReasoningEfforts }],
+      powerSelections: supportedReasoningEfforts.map(option => ({ ...option, model })),
+      onBeforeSelectModel: name => name === model, onSelectModel: () => calls.push('global')
+    };
+    const draft = { draftSettings: { isManuallyChanged: false, modelSettings: null },
+      isNewThreadDraft: true, updateDraftSettings() {} };
+    function select(effort, persist = true, name = picker.model, serviceTier) {
+      picker.model = name;
+      picker.reasoningEffort = button.dataset.selectedReasoningEffort = effort;
+      selection.modelSettings = { model: name, reasoningEffort: effort };
+      draft.draftSettings = { ...draft.draftSettings, isManuallyChanged: true, modelSettingsPersistAsDefault: persist,
+        modelSettings: selection.modelSettings };
+      if (catalog) updatePicker(serviceTier);
+    }
+    const selection = {
+      modelSettings: { model, reasoningEffort: 'medium' },
+      async selectComposerModelAndReasoningEffort(name, effort, before, options) {
+        before();
+        calls.push([name, effort, options]);
+        select(effort, options.persistAsDefault, name, options.serviceTier);
+        return true;
+      }
+    };
+    const owner = { memoizedProps: { conversationId: null, surfacePlacement: { kind: 'home' } },
+      updateQueue: { memoCache: { data: [[null, { conversationId: null, modelSelection: selection }], [draft]] } },
+      return: { stateNode: root } };
+    button.__reactFiber$fixture = { return: { memoizedProps: picker, return: owner } };
+    window.nativeDraft = { root, button, calls, select, picker, draft, owner, selection };
+    if (!catalog) return;
+
+    // In model mode the slider contains only the active model. Other models
+    // and their eligible tiers come from the catalog and account, respectively.
+    picker.models = Object.values(catalog).map(model => ({
+      model, hidden: false, defaultReasoningEffort: 'medium', supportedReasoningEfforts: [...supportedReasoningEfforts],
+      serviceTiers: [{ id: 'priority', name: 'Fast' }, { id: 'ultrafast', name: 'Ultrafast' }]
+    }));
+    picker.modelOptions = picker.models.map(model => ({ model, disabledReason: null }));
+    picker.selectionMode = 'model';
+    picker.onBeforeSelectModel = name => picker.models.some(info => info.model === name);
+    picker.onSelectServiceTier = () => calls.push('global');
+    picker.selectedServiceTier = null;
+    picker.serviceTierOptionsLoading = false;
+    const speed = {
+      serviceTierAccess: { fast: true, ultrafast: true }, hasManagedNewThreadServiceTier: false,
+      serviceTierSettings: { isLoading: false, pendingServiceTier: null, selectedServiceTier: null,
+        selectedServiceTierForModel: id => picker.models.find(info => info.model === id)?.serviceTiers
+          .find(tier => tier.id === picker.selectedServiceTier)?.id ?? null }
+    };
+    function updatePicker(tier) {
+      const info = picker.models.find(item => item.model === picker.model);
+      picker.powerSelections = info.supportedReasoningEfforts.map(option => ({ ...option, model: picker.model }));
+      picker.serviceTierOptions = [{ value: null, iconKind: null, tier: null }, ...info.serviceTiers.map(tier =>
+        ({ value: tier.id, iconKind: tier.id === 'priority' ? 'fast' : tier.id, tier }))];
+      if (tier !== undefined) draft.draftSettings.serviceTier = { value: tier ?? 'default' };
+      picker.selectedServiceTier = tier === undefined ? speed.serviceTierSettings.selectedServiceTierForModel(info.model) : tier;
+      speed.serviceTierSettings.selectedServiceTier = picker.selectedServiceTier;
+      speed.serviceTierSettings.availableOptions = picker.serviceTierOptions;
+    }
+    updatePicker();
+    window.nativeDraft.speed = speed;
+    owner.updateQueue.memoCache.data.push([speed, new Set(supportedReasoningEfforts.map(item => item.reasoningEffort))]);
+  }, { enabled, catalog });
+  return page.locator('[data-codex-composer="true"]');
+}
+
+const effortCalls = () => page.evaluate(() => window.nativeDraft.calls);
+const awaitEffort = value => page.waitForFunction(effort =>
+  window.nativeDraft.button.dataset.selectedReasoningEffort === effort, value);
+
+test('automatic effort is opt-in, stays in the draft and respects subsequent manual choices', async () => {
+  const editor = await mountDraft(false);
+  await page.evaluate(() => {
+    const send = window.__codexRingsideSend;
+    window.packets = [];
+    window.__codexRingsideSend = text => { window.packets.push(JSON.parse(text)); return send(text); };
+  });
+  await editor.fill('请修改这个错别字');
+  await page.waitForTimeout(250);
+  assert.deepEqual(await effortCalls(), []);
+  await page.locator('#native-usage').click();
+  await page.getByRole('tab', { name: '自动选择' }).click();
+  const toggle = page.getByRole('switch', { name: '自动选择思考强度' });
+  assert.equal(await toggle.getAttribute('aria-checked'), 'false');
+  await toggle.click();
+  assert.equal(await toggle.getAttribute('aria-checked'), 'true');
+  await page.keyboard.press('Escape');
+  await editor.focus();
+  await awaitEffort('low');
+  await page.evaluate(buildBootstrapScript());
+  await editor.fill('先排查生产环境的内存泄漏，再跨服务重构缓存并做压力测试');
+  await awaitEffort('xhigh');
+  await page.evaluate(() => window.nativeDraft.select('medium'));
+  await editor.fill('排查登录崩溃的根因');
+  await page.waitForTimeout(250);
+  assert.deepEqual(await effortCalls(), [
+    ['test-model', 'low', { persistAsDefault: false }],
+    ['test-model', 'xhigh', { persistAsDefault: false }]
+  ]);
+  assert.deepEqual(await page.evaluate(() => window.packets), [{ autoEffort: true }]);
+  assert.equal(await editor.innerText(), '排查登录崩溃的根因');
+});
+
+test('automatic effort handles IME composition, dictation and quick sends without consuming Enter', async () => {
+  const editor = await mountDraft();
+  await editor.focus();
+  await editor.dispatchEvent('compositionstart');
+  await editor.evaluate(node => { node.textContent = '排查登录崩溃'; });
+  await page.waitForTimeout(250);
+  assert.deepEqual(await effortCalls(), []);
+  await editor.dispatchEvent('compositionend');
+  await awaitEffort('high');
+  await editor.evaluate(node => { node.firstChild.data = '翻译一段文案'; });
+  await awaitEffort('low');
+  const sent = await editor.evaluate(node => {
+    node.textContent = '给首页增加一个按钮';
+    node.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertFromPaste' }));
+    const accepted = node.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    return [accepted, window.nativeDraft.picker.reasoningEffort];
+  });
+  assert.deepEqual(sent, [true, 'medium']);
+  await editor.fill('排查崩溃');
+  await page.locator('#send').click();
+  assert.equal((await effortCalls()).at(-1)[1], 'high');
+});
+
+test('automatic effort skips conversations, unsupported or locked levels and incompatible pickers', async () => {
+  const editor = await mountDraft();
+  await editor.focus();
+  await editor.evaluate(node => {
+    const { picker, draft, root, owner, button, select } = window.nativeDraft;
+    const trySend = () => {
+      node.textContent = '排查崩溃';
+      node.dispatchEvent(new InputEvent('input', { bubbles: true }));
+      node.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    };
+    const blocked = (object, key, value) => {
+      const old = object[key];
+      object[key] = value;
+      trySend();
+      object[key] = old;
+    };
+    blocked(root.dataset, 'composerPlacement', 'thread');
+    blocked(owner.memoizedProps, 'conversationId', 'existing');
+    blocked(root, 'inert', true);
+    blocked(draft, 'isNewThreadDraft', false);
+    blocked(picker, 'reasoningEffortDisabled', true);
+    blocked(picker, 'lockedModelSlug', picker.model);
+    blocked(picker, 'open', true);
+    blocked(picker, 'models', []);
+    blocked(picker.powerSelections[2], 'isLocked', true);
+    blocked(picker.powerSelections[2], 'isCurrentOnly', true);
+    blocked(picker, 'onBeforeSelectModel', () => false);
+    blocked(button, '__reactFiber$fixture', null);
+    blocked(owner, 'updateQueue', null);
+    select('low');
+    trySend();
+  });
+  await page.waitForTimeout(250);
+  assert.deepEqual(await effortCalls(), []);
+});
+
+test('automatic effort waits for the picker and uses the current React tree after a remount', async () => {
+  const editor = await mountDraft();
+  await page.evaluate(() => {
+    const { button, picker, selection } = window.nativeDraft;
+    picker.lockedModelSlug = 'another-model';
+    selection.modelSettings.isLoading = true;
+    const current = button.__reactFiber$fixture;
+    button.__reactFiber$fixture = { alternate: current, return: { stateNode: { current: {} } } };
+  });
+  await editor.fill('排查崩溃');
+  await page.waitForTimeout(250);
+  assert.deepEqual(await effortCalls(), []);
+  await page.evaluate(() => { window.nativeDraft.selection.modelSettings.isLoading = false; });
+  await awaitEffort('high');
+  assert.deepEqual(await effortCalls(), [['test-model', 'high', { persistAsDefault: false }]]);
+  await editor.evaluate(node => node.replaceWith(node.cloneNode(false)));
+  await editor.fill('修复拼写错误');
+  await awaitEffort('low');
+});
+
+test('automatic effort rechecks navigation and cancels pending work on disable and uninstall', async () => {
+  const editor = await mountDraft();
+  await editor.fill('排查崩溃');
+  await page.evaluate(() => { window.nativeDraft.root.dataset.composerPlacement = 'thread'; });
+  await page.waitForTimeout(250);
+  await page.evaluate(() => { window.nativeDraft.root.dataset.composerPlacement = 'home'; });
+  await editor.fill('修改错别字');
+  await page.evaluate(() => window.setBackground({ autoEffort: false }));
+  await page.waitForTimeout(250);
+  assert.deepEqual(await effortCalls(), []);
+  await page.evaluate(() => window.setBackground({ autoEffort: true }));
+  await awaitEffort('low');
+  await editor.fill('排查崩溃');
+  await page.evaluate(() => window.__ringsideAutoEffort.destroy());
+  await editor.fill('给首页增加一个按钮');
+  await page.waitForTimeout(250);
+  assert.equal((await effortCalls()).length, 1);
+});
+
+async function mountJudge(prefs = {}, catalog = null) {
+  const editor = await mountDraft(true, catalog);
+  await page.evaluate(async prefs => {
+    window.judgments = [];
+    window.__codexRingsideJudgeEffort = data => window.judgments.push(JSON.parse(data));
+    window.__codexRingsideBackground.setEffortModels([
+      { id: 'gpt-6.2-sol', label: 'GPT-6.2 Sol' }, { id: 'gpt-6.3-astra', label: 'GPT-6.3 Astra' },
+      { id: 'gpt-6-luna', label: 'GPT-6 Luna' }
+    ]);
+    await window.setBackground({ effortJudge: 'gpt-6.2-sol', ...prefs });
+  }, prefs);
+  return editor;
+}
+
+const replyEffort = effort => page.evaluate(effort => {
+  window.__ringsideAutoEffort.receive({ id: window.judgments[0].id, effort });
+}, effort);
+
+test('settings pages keep keyboard focus, remembered choice and direct appearance access separate', async () => {
+  await page.locator('#native-usage').click();
+  const panel = page.getByRole('dialog', { name: 'Ringside 设置' });
+  const appearance = panel.getByRole('tab', { name: '外观与布局' });
+  const tasks = panel.getByRole('tab', { name: '自动选择' });
+  const selected = () => panel.getByRole('tab', { selected: true }).innerText();
+  assert.equal(await selected(), '外观与布局');
+  await appearance.focus();
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await selected(), '自动选择');
+  assert.equal(await tasks.evaluate(tab => tab === document.activeElement), true);
+  assert.equal(await panel.getByRole('tabpanel').count(), 1);
+  assert.equal(await panel.getByRole('combobox', { name: '最高强度' }).isDisabled(), true);
+  await page.keyboard.press('End');
+  assert.equal(await selected(), '外观与布局');
+  await page.keyboard.press('Home');
+  assert.equal(await selected(), '自动选择');
+  await panel.getByRole('button', { name: '关闭设置' }).click();
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'native-usage');
+  assert.equal(await page.locator('#codex-ringside-tooltip').isVisible(), false);
+  await page.keyboard.press('Enter');
+  assert.equal(await selected(), '自动选择');
+  await page.keyboard.press('Escape');
+  await hover();
+  await page.getByRole('button', { name: '背景设置' }).click();
+  assert.equal(await selected(), '外观与布局');
+  await page.keyboard.press('Escape');
+  await page.locator('#native-usage').click();
+  assert.equal(await selected(), '自动选择');
+});
+
+test('effort scale supports clicking, dragging either endpoint and crossing without saving transient settings', async () => {
+  await mountJudge({ effortJudge: '' });
+  await page.evaluate(() => {
+    const send = window.__codexRingsideSend;
+    window.packets = [];
+    window.__codexRingsideSend = text => { window.packets.push(JSON.parse(text)); return send(text); };
+  });
+  await page.locator('#native-usage').click();
+  const scale = page.locator('.ringside-scale');
+  const active = () => scale.locator('[data-in-range]').allTextContents();
+  const step = name => scale.getByText(name, { exact: true });
+  const center = async name => {
+    const { x, y, width, height } = await step(name).boundingBox();
+    return [x + width / 2, y + height / 2];
+  };
+  assert.deepEqual(await active(), ['轻度', '中', '高', '极高']);
+  await step('Ultra').click();
+  assert.deepEqual(await active(), ['轻度', '中', '高', '极高', 'Max', 'Ultra']);
+  await page.mouse.move(...await center('轻度'));
+  await page.mouse.down();
+  await page.mouse.move(...await center('高'), { steps: 5 });
+  assert.deepEqual(await active(), ['高', '极高', 'Max', 'Ultra']);
+  assert.deepEqual(await page.evaluate(() => window.packets), [{ effortMax: 'ultra' }]);
+  await page.mouse.up();
+  await step('Ultra').dragTo(step('中'));
+  assert.deepEqual(await active(), ['中', '高']);
+  assert.deepEqual(await page.evaluate(() => window.packets), [
+    { effortMax: 'ultra' }, { effortMin: 'high', effortMax: 'ultra' }, { effortMin: 'medium', effortMax: 'high' }
+  ]);
+  await page.getByRole('combobox', { name: '最低强度' }).selectOption('max');
+  assert.deepEqual(await active(), ['Max']);
+  await step('Max').dragTo(step('Ultra'));
+  assert.deepEqual(await active(), ['Max', 'Ultra']);
+  await page.evaluate(buildBootstrapScript());
+  assert.equal(await page.getByRole('combobox', { name: '最高强度' }).inputValue(), 'ultra');
+  assert.equal(await page.getByRole('combobox', { name: '最低强度' }).inputValue(), 'max');
+});
+
+test('settings header stays visible on small screens with long models, in both color schemes', async () => {
+  await mountExecution({ effortJudge: models.simpleModel });
+  await page.setViewportSize({ width: 320, height: 430 });
+  await page.evaluate(models => window.__codexRingsideBackground.setEffortModels(
+    Object.values(models).map(id => ({ id, label: id.repeat(8) }))
+  ), models);
+  await page.locator('#native-usage').click();
+  const panel = page.locator('#codex-ringside-panel');
+  const header = panel.locator('.ringside-toolbar');
+  for (const dark of [false, true]) {
+    await page.evaluate(dark => document.documentElement.classList.toggle('dark', dark), dark);
+    assert.equal(await panel.evaluate(n => getComputedStyle(n).colorScheme), dark ? 'dark' : 'light');
+    const body = panel.getByRole('tabpanel');
+    const top = await header.boundingBox();
+    await panel.getByRole('checkbox', { name: '允许 Ultra Fast' }).click();
+    assert.deepEqual(await header.boundingBox(), top);
+    assert.equal(await body.evaluate(n => n.scrollHeight > n.clientHeight && n.scrollTop > 0 &&
+      n.scrollWidth === n.clientWidth), true);
+    assert.equal(await panel.evaluate(n => {
+      const bounds = n.getBoundingClientRect();
+      return bounds.left >= 0 && bounds.right <= innerWidth && bounds.top >= 0 && bounds.bottom <= innerHeight &&
+        [...n.querySelectorAll('button,select,input')].filter(e => e.checkVisibility()).every(e => {
+          const r = e.getBoundingClientRect();
+          return r.left >= bounds.left && r.right <= bounds.right;
+        });
+    }), true);
+    await panel.getByRole('tab', { name: '外观与布局' }).click();
+    await page.evaluate(() => window.setBackground({ source: 'image', image: 'fixture.png' }));
+    await panel.getByRole('button', { name: '裁剪', exact: true }).click();
+    assert.equal(await body.evaluate(n => n.scrollWidth === n.clientWidth), true);
+    await panel.getByRole('button', { name: '取消', exact: true }).click();
+    await panel.getByRole('tab', { name: '自动选择' }).click();
+  }
+});
+
+test('the judge picker separates local rules from models and Escape dismisses only the menu', async () => {
+  await mountJudge({ effortJudge: '' });
+  await page.setViewportSize({ width: 320, height: 430 });
+  await page.locator('#native-usage').click();
+  const panel = page.getByRole('dialog', { name: 'Ringside 设置' });
+  const judge = panel.getByRole('combobox', { name: '判断模型' });
+  await judge.click();
+  const local = judge.locator('option:checked');
+  assert.equal(await local.innerText(), '本机规则');
+  assert.match(await judge.locator('legend').innerText(), /提交前发送草稿.*额外额度/);
+  const recommended = judge.locator('optgroup option[data-recommended]');
+  assert.equal(await recommended.getAttribute('value'), 'gpt-6-luna');
+  assert.equal(await recommended.evaluate(node => getComputedStyle(node).textAlign), 'left');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Escape');
+  assert.equal(await panel.isVisible(), true);
+  assert.equal(await judge.evaluate(node => document.activeElement === node && !node.matches(':open')), true);
+  assert.equal(await judge.inputValue(), '');
+  await judge.click();
+  await recommended.click();
+  assert.equal(await judge.inputValue(), 'gpt-6-luna');
+  await judge.click();
+  await page.keyboard.press('End');
+  await page.keyboard.press('Enter');
+  assert.equal(await judge.inputValue(), 'gpt-6.3-astra');
+  await page.keyboard.press('Escape');
+  assert.equal(await panel.isVisible(), false);
+});
+
+test('upgrading the settings panel rebinds the task bar and classifier in the open window', async () => {
+  await mountTasks();
+  await page.evaluate(() => { window.__codexRingsideBackground.version = 0; });
+  const editor = await mountJudge();
+  await tabs().getByRole('button', { name: '底部任务栏设置' }).click();
+  assert.equal(await page.getByRole('tab', { name: '自动选择' }).isVisible(), true);
+  await page.keyboard.press('Escape');
+  await editor.fill('修正标题中的错别字');
+  await page.locator('#ringside-judging').waitFor();
+  assert.equal(await page.evaluate(() => window.judgments[0].model), 'gpt-6.2-sol');
+});
+
+test('effort bounds, judge choices and the disclosure appear together and retain a valid interval', async () => {
+  const editor = await mountJudge({ effortJudge: '' });
+  await page.locator('#native-usage').click();
+  const field = name => page.getByRole('combobox', { name });
+  const min = field('最低强度'), max = field('最高强度'), judge = field('判断模型');
+  assert.equal(await min.inputValue(), 'low');
+  assert.equal(await max.inputValue(), 'xhigh');
+  assert.equal(await judge.inputValue(), '');
+  assert.match(await page.locator('#ringside-effort-warning').innerText(), /额外额度/);
+  await min.selectOption('max');
+  assert.equal(await max.inputValue(), 'max');
+  await max.selectOption('high');
+  assert.equal(await min.inputValue(), 'high');
+  await judge.selectOption({ label: 'GPT-6.2 Sol' });
+  await page.evaluate(buildBootstrapScript());
+  assert.equal(await judge.inputValue(), 'gpt-6.2-sol');
+  await page.keyboard.press('Escape');
+  await editor.fill('修改一个错别字');
+  await awaitEffort('high');
+  await page.waitForTimeout(1650);
+  assert.deepEqual(await page.evaluate(() => window.judgments), []);
+  await page.evaluate(() => window.setBackground({ effortMin: 'medium', effortMax: 'high' }));
+  await editor.fill('思考强度：Ultra。修改一个错别字');
+  await page.waitForTimeout(250);
+  assert.equal((await effortCalls()).length, 1);
+  await editor.fill('思考强度：轻度。排查生产环境崩溃');
+  await awaitEffort('medium');
+  await page.waitForTimeout(1650);
+  assert.deepEqual(await page.evaluate(() => window.judgments), []);
+});
+
+test('a judge sees a bounded first draft and its reply is clamped without changing the execution model', async () => {
+  const editor = await mountJudge({ effortMin: 'medium', effortMax: 'high' });
+  await editor.fill('修改一个错别字');
+  await editor.fill('只修复拼写错误' + 'x'.repeat(6000) + '结尾');
+  await page.locator('#ringside-judging').waitFor();
+  const requests = await page.evaluate(() => window.judgments);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].model, 'gpt-6.2-sol');
+  assert.equal(requests[0].text.length, 4096);
+  assert.match(requests[0].text, /^只修复拼写错误.*结尾$/);
+  assert.deepEqual(await effortCalls(), []);
+  await replyEffort('ultra');
+  await awaitEffort('high');
+  assert.equal(await page.locator('#ringside-judging').count(), 0);
+  assert.deepEqual(await effortCalls(), [['test-model', 'high', { persistAsDefault: false }]]);
+  await page.locator('#send').focus();
+  await editor.focus();
+  await page.waitForTimeout(300);
+  assert.equal(await page.evaluate(() => window.judgments.length), 1);
+  assert.equal((await effortCalls()).length, 1);
+});
+
+test('after the first question no follow-up is classified, even with the same editor and a late reply', async () => {
+  const editor = await mountJudge();
+  await editor.fill('给首页增加按钮');
+  await page.locator('#ringside-judging').waitFor();
+  await editor.evaluate(node => {
+    const { root, owner, draft } = window.nativeDraft;
+    node.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' }));
+    root.dataset.composerPlacement = 'thread';
+    owner.memoizedProps.conversationId = 'started';
+    draft.isNewThreadDraft = false;
+  });
+  await replyEffort('xhigh');
+  await editor.fill('接着排查生产环境故障');
+  await page.evaluate(buildBootstrapScript());
+  await editor.fill('继续。改一处错别字');
+  await page.waitForTimeout(1850);
+  assert.deepEqual(await effortCalls(), []);
+  assert.equal(await page.locator('#ringside-judging').count(), 0);
+  const packets = await page.evaluate(() => window.judgments);
+  assert.equal(packets.length, 2);
+  assert.deepEqual(packets[1], { id: packets[0].id, cancel: true });
+});
+
+test('manual overrides and disabling model judgment invalidate in-flight replies', async () => {
+  const editor = await mountJudge();
+  await editor.fill('修改一个错别字');
+  await awaitEffort('low');
+  await page.locator('#ringside-judging').waitFor();
+  await page.evaluate(() => window.nativeDraft.select('medium'));
+  await replyEffort('xhigh');
+  await page.evaluate(() => window.setBackground({ effortJudge: '' }));
+  await editor.fill('排查崩溃');
+  await page.waitForTimeout(250);
+  assert.equal((await effortCalls()).length, 1);
+  assert.equal(await page.evaluate(() => window.nativeDraft.picker.reasoningEffort), 'medium');
+});
+
+test('an unavailable judge, early send or an invalid reply leaves the local decision in place', async () => {
+  const editor = await mountJudge();
+  await page.evaluate(() => window.__codexRingsideBackground.setEffortModels([]));
+  await editor.fill('修复错别字');
+  await awaitEffort('low');
+  await page.waitForTimeout(1600);
+  assert.deepEqual(await page.evaluate(() => window.judgments), []);
+  await page.evaluate(() => window.__codexRingsideBackground.setEffortModels([{ id: 'gpt-6.2-sol' }]));
+  await editor.fill('排查登录失败的根因');
+  await page.locator('#send').click();
+  await awaitEffort('high');
+  await page.waitForTimeout(1700);
+  assert.deepEqual(await page.evaluate(() => window.judgments), []);
+  await editor.fill('Translate this');
+  await page.locator('#ringside-judging').waitFor();
+  await replyEffort('invalid');
+  assert.equal(await page.evaluate(() => window.nativeDraft.picker.reasoningEffort), 'low');
+  assert.equal(await page.locator('#ringside-judging').count(), 0);
+});
+
+test('a restored draft and a rapid account change never send existing text to the new login', async () => {
+  const editor = await mountJudge();
+  await editor.focus();
+  await editor.evaluate(node => { node.textContent = '排查登录失败'; });
+  await awaitEffort('high');
+  await page.waitForTimeout(1600);
+  assert.deepEqual(await page.evaluate(() => window.judgments), []);
+  await editor.fill('修改一个错别字');
+  await awaitEffort('low');
+  await page.evaluate(() => {
+    window.__codexRingsideBackground.setEffortModels([]);
+    window.__codexRingsideBackground.setEffortModels([{ id: 'gpt-6.2-sol' }]);
+  });
+  await page.waitForTimeout(1800);
+  assert.deepEqual(await page.evaluate(() => window.judgments), []);
+  await editor.fill('增加一条记录');
+  await page.locator('#ringside-judging').waitFor();
+  await page.evaluate(() => window.__codexRingsideBackground.setEffortModels([]));
+  assert.equal(await page.locator('#ringside-judging').count(), 0);
+  await replyEffort('high');
+  assert.equal(await page.evaluate(() => window.nativeDraft.picker.reasoningEffort), 'medium');
+});
+
+const models = { simpleModel: 'gpt-6-luna', regularModel: 'gpt-6.2-sol', complexModel: 'gpt-6.3-astra' };
+const mountExecution = (prefs = {}) => mountJudge({
+  ...models, autoModel: true, autoSpeed: true, allowFast: true, allowUltrafast: true, effortJudge: '', ...prefs
+}, models);
+const awaitChoice = (model, effort, tier) => page.waitForFunction(([name, level, speed]) => {
+  const { picker, draft } = window.nativeDraft;
+  return picker.model === name && picker.reasoningEffort === level && picker.selectedServiceTier === speed
+    && draft.draftSettings.modelSettingsPersistAsDefault === false;
+}, [model, effort, tier]);
+
+async function mountSolAndAstra() {
+  const routes = { simpleModel: 'gpt-6.2-sol', regularModel: 'gpt-6.3-astra' };
+  const editor = await mountJudge({
+    ...routes, complexModel: routes.regularModel, autoModel: true, effortJudge: 'gpt-6-luna',
+    modelMin: routes.simpleModel, modelMax: routes.regularModel, effortMin: 'high', effortMax: 'ultra'
+  }, routes);
+  await page.evaluate(() => {
+    const { select, draft } = window.nativeDraft;
+    select('high');
+    draft.draftSettings = { isManuallyChanged: false, modelSettings: null };
+  });
+  return editor;
+}
+
+test('a whole-project refactor stays at Astra Extra High after a low review until the scope narrows', async () => {
+  const editor = await mountSolAndAstra();
+  await editor.fill('帮我重构整个项目');
+  await awaitChoice('gpt-6.3-astra', 'xhigh', null);
+  await page.locator('#ringside-judging').waitFor();
+  await replyEffort('high');
+  assert.deepEqual(await effortCalls(), [['gpt-6.3-astra', 'xhigh', { persistAsDefault: false }]]);
+
+  await editor.fill('帮我重构整个项目的登录模块');
+  await awaitChoice('gpt-6.3-astra', 'high', null);
+});
+
+test('local selection keeps up with typing and background review can restart after a quick edit', async () => {
+  const editor = await mountSolAndAstra();
+  const epoch = Date.now();
+  await page.clock.install({ time: epoch });
+  await page.clock.pauseAt(epoch + 1000);
+  const edit = text => editor.evaluate((node, value) => {
+    node.focus();
+    node.textContent = value;
+    node.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText' }));
+  }, text);
+  await edit('翻译');
+  await page.clock.runFor(10);
+  await edit('翻译这段文字');
+  await page.clock.runFor(10);
+  assert.deepEqual(await effortCalls(), [['gpt-6.2-sol', 'high', { persistAsDefault: false }]]);
+  await page.clock.runFor(350);
+  assert.equal(await page.evaluate(() => window.judgments.length), 0);
+  await page.clock.runFor(140);
+  assert.equal(await page.evaluate(() => window.judgments.length), 1);
+  assert.match(await page.locator('#ringside-judging').innerText(), /可直接发送/);
+  await edit('翻译这段文字 ');
+  assert.equal(await page.evaluate(() => window.judgments.length), 1);
+  await edit('翻译这段文字，再排查登录崩溃');
+  await page.clock.runFor(25);
+  assert.equal((await effortCalls()).at(-1)[0], 'gpt-6.3-astra');
+  await page.clock.runFor(500);
+  const calls = await page.evaluate(() => window.judgments);
+  assert.deepEqual(calls[1], { id: calls[0].id, cancel: true });
+  assert.equal(calls[2].text, '翻译这段文字，再排查登录崩溃');
+  await replyEffort('low');
+  assert.equal((await effortCalls()).length, 2);
+});
+
+function sendImmediately(editor, text) {
+  return editor.evaluate((node, value) => {
+    node.focus();
+    node.textContent = value;
+    node.dispatchEvent(new InputEvent('input', { bubbles: true }));
+    const accepted = node.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    const { picker } = window.nativeDraft;
+    return [accepted, picker.model, picker.reasoningEffort];
+  }, text);
+}
+
+test('a whole-project refactor sent immediately respects explicit effort and the upper bound', async () => {
+  const editor = await mountSolAndAstra();
+  const task = '帮我重构整个项目';
+  const high = [true, 'gpt-6.3-astra', 'high'];
+  assert.deepEqual(await sendImmediately(editor, task), [true, 'gpt-6.3-astra', 'xhigh']);
+  assert.deepEqual(await sendImmediately(editor, '思考强度：高。' + task), high);
+  await page.evaluate(() => window.setBackground({ effortMin: 'low', effortMax: 'high' }));
+  assert.deepEqual(await sendImmediately(editor, task), high);
+  assert.deepEqual(await page.evaluate(() => window.judgments), []);
+});
+
+test('a greeting submitted immediately uses the simple model with the high effort floor', async () => {
+  const editor = await mountSolAndAstra();
+  assert.deepEqual(await sendImmediately(editor, 'hi'), [true, 'gpt-6.2-sol', 'high']);
+  assert.deepEqual(await effortCalls(), [['gpt-6.2-sol', 'high', { persistAsDefault: false }]]);
+  assert.deepEqual(await page.evaluate(() => window.judgments), []);
+});
+
+test('greetings stay local, while appending a real task reclassifies the complete first draft', async () => {
+  const editor = await mountSolAndAstra();
+  await editor.fill('hi');
+  await awaitChoice('gpt-6.2-sol', 'high', null);
+  await page.waitForTimeout(1800);
+  assert.deepEqual(await page.evaluate(() => window.judgments), []);
+  await editor.fill('hi，帮我排查登录崩溃');
+  await awaitChoice('gpt-6.3-astra', 'high', null);
+  await page.locator('#ringside-judging').waitFor();
+  await editor.fill('你好！');
+  await awaitChoice('gpt-6.2-sol', 'high', null);
+  await replyEffort('xhigh');
+  assert.equal(await page.evaluate(() => window.nativeDraft.picker.model), 'gpt-6.2-sol');
+  assert.equal(await page.evaluate(() => window.judgments[1].cancel), true);
+});
+
+test('draft routing uses task difficulty for model and speed even when effort is fixed', async () => {
+  const editor = await mountExecution({ effortMin: 'medium', effortMax: 'medium' });
+  await editor.fill('修复错别字');
+  await awaitChoice(models.simpleModel, 'medium', null);
+  await editor.fill('添加设置页面');
+  await awaitChoice(models.regularModel, 'medium', 'priority');
+  await editor.fill('排查内存泄漏');
+  await awaitChoice(models.complexModel, 'medium', 'ultrafast');
+  await editor.fill('重命名按钮');
+  await awaitChoice(models.simpleModel, 'medium', null);
+  assert.deepEqual(await effortCalls(), [
+    [models.simpleModel, 'medium', { persistAsDefault: false, serviceTier: null }],
+    [models.regularModel, 'medium', { persistAsDefault: false, serviceTier: 'priority' }],
+    [models.complexModel, 'medium', { persistAsDefault: false, serviceTier: 'ultrafast' }],
+    [models.simpleModel, 'medium', { persistAsDefault: false, serviceTier: null }]
+  ]);
+});
+
+test('draft routing lets a late judgment replace the provisional model and speed within effort bounds', async () => {
+  const editor = await mountExecution({ effortMin: 'medium', effortMax: 'high', effortJudge: models.regularModel });
+  await editor.fill('修复拼写错误');
+  await awaitChoice(models.simpleModel, 'medium', null);
+  await page.locator('#ringside-judging').waitFor();
+  assert.deepEqual(await page.evaluate(() => window.judgments.map(job => job.model)), [models.regularModel]);
+  await replyEffort('xhigh');
+  await awaitChoice(models.complexModel, 'high', 'ultrafast');
+  await page.locator('#send').focus();
+  await editor.focus();
+  await page.waitForTimeout(250);
+  assert.deepEqual(await effortCalls(), [
+    [models.simpleModel, 'medium', { persistAsDefault: false, serviceTier: null }],
+    [models.complexModel, 'high', { persistAsDefault: false, serviceTier: 'ultrafast' }]
+  ]);
+});
+
+test('draft routing respects a manual speed change and ignores follow-ups in a reused editor', async () => {
+  const editor = await mountExecution();
+  await editor.fill('添加设置页面');
+  await awaitChoice(models.regularModel, 'medium', 'priority');
+  await page.evaluate(() => window.nativeDraft.select('medium', false, window.nativeDraft.picker.model, null));
+  await editor.fill('排查偶发错误');
+  await page.waitForTimeout(250);
+  assert.equal((await effortCalls()).length, 1);
+  assert.equal(await page.evaluate(() => window.nativeDraft.picker.selectedServiceTier), null);
+  await page.evaluate(() => {
+    const { root, owner, draft } = window.nativeDraft;
+    root.dataset.composerPlacement = 'thread';
+    owner.memoizedProps.conversationId = 'existing';
+    draft.isNewThreadDraft = draft.draftSettings.isManuallyChanged = false;
+  });
+  await editor.fill('改一下错别字');
+  await page.waitForTimeout(250);
+  assert.equal((await effortCalls()).length, 1);
+});
+
+test('draft routing keeps the current model if a saved target is disabled or no longer listed', async () => {
+  const editor = await mountExecution({ autoSpeed: false });
+  await page.evaluate(models => {
+    const { picker } = window.nativeDraft;
+    picker.modelOptions.find(item => item.model.model === models.complexModel).disabledReason = { id: 'blocked' };
+    picker.modelOptions = picker.modelOptions.filter(item => item.model.model !== models.simpleModel);
+  }, models);
+  await editor.fill('排查登录崩溃');
+  await awaitChoice(models.regularModel, 'high', null);
+  await editor.fill('改一下错别字');
+  await awaitChoice(models.regularModel, 'low', null);
+  await page.evaluate(() => {
+    const { picker } = window.nativeDraft;
+    picker.modelOptions.find(item => item.model.model === picker.model).disabledReason = { id: 'stale' };
+  });
+  await editor.fill('排查崩溃');
+  await page.waitForTimeout(250);
+  assert.deepEqual(await effortCalls(), [
+    [models.regularModel, 'high', { persistAsDefault: false }],
+    [models.regularModel, 'low', { persistAsDefault: false }]
+  ]);
+});
+
+test('draft routing downgrades unavailable speeds and never moves up to a more expensive tier', async () => {
+  const editor = await mountExecution();
+  await page.evaluate(model => {
+    window.nativeDraft.picker.models.find(item => item.model === model).serviceTiers = [{ id: 'priority', name: 'Fast' }];
+  }, models.complexModel);
+  await editor.fill('排查崩溃');
+  await awaitChoice(models.complexModel, 'high', 'priority');
+  await page.evaluate(() => window.setBackground({ allowFast: false }));
+  await editor.fill('增加一个按钮');
+  await awaitChoice(models.regularModel, 'medium', null);
+  await page.evaluate(model => {
+    const { picker, speed } = window.nativeDraft;
+    picker.models.find(item => item.model === model).serviceTiers.push({ id: 'ultrafast', name: 'Ultrafast' });
+    speed.serviceTierAccess.ultrafast = false;
+  }, models.complexModel);
+  await editor.fill('重构登录服务');
+  await awaitChoice(models.complexModel, 'high', null);
+  assert.deepEqual((await effortCalls()).map(([, , options]) => options.serviceTier), ['priority', null, null]);
+});
+
+test('the two optional switches retain model choices and independent speed permissions', async () => {
+  const editor = await mountJudge({ effortJudge: '' }, models);
+  const panel = page.locator('#codex-ringside-panel');
+  const toggle = name => panel.getByRole('switch', { name, exact: true });
+  const choose = name => panel.getByRole('combobox', { name, exact: true });
+  const check = name => panel.getByRole('checkbox', { name, exact: true });
+  await page.locator('#native-usage').click();
+  const cross = toggle('跨模型自动选择'), speed = toggle('自动选择速度');
+  assert.equal(await cross.getAttribute('aria-checked'), 'false');
+  assert.equal(await speed.getAttribute('aria-checked'), 'false');
+  await cross.click();
+  assert.equal(await choose('简单任务').inputValue(), models.simpleModel);
+  assert.equal(await choose('常规任务').inputValue(), models.regularModel);
+  assert.equal(await choose('复杂任务').inputValue(), models.complexModel);
+  await choose('复杂任务').selectOption(models.regularModel);
+  await speed.click();
+  assert.equal(await check('允许 Fast').isChecked(), false);
+  assert.equal(await check('允许 Ultra Fast').isChecked(), false);
+  await check('允许 Ultra Fast').check();
+  await page.evaluate(buildBootstrapScript());
+  await toggle('自动选择思考强度').click();
+  assert.equal(await cross.count(), 0);
+  assert.equal(await speed.count(), 0);
+  await toggle('自动选择思考强度').click();
+  assert.equal(await choose('复杂任务').inputValue(), models.regularModel);
+  assert.equal(await check('允许 Fast').isChecked(), false);
+  assert.equal(await check('允许 Ultra Fast').isChecked(), true);
+  await page.keyboard.press('Escape');
+  await editor.fill('诊断内存泄漏');
+  await awaitChoice(models.regularModel, 'high', 'ultrafast');
+  await editor.fill('添加一个菜单项');
+  await awaitChoice(models.regularModel, 'medium', null);
+  assert.deepEqual(await page.evaluate(() => window.judgments), []);
+});
+
+test('execution model bounds are independent from the recommended judge and preserve the three preferences', async () => {
+  const editor = await mountExecution();
+  const panel = page.locator('#codex-ringside-panel');
+  const choice = name => panel.getByRole('combobox', { name, exact: true });
+  const min = choice('最低模型'), max = choice('最高模型'), judge = choice('判断模型');
+  await page.locator('#native-usage').click();
+  assert.deepEqual(await min.locator('option').evaluateAll(nodes => nodes.map(n => n.value)),
+    ['', models.simpleModel, models.regularModel, models.complexModel]);
+  assert.equal(await max.inputValue(), '');
+  assert.equal(await judge.inputValue(), '');
+  assert.equal(await judge.locator('option').nth(1).getAttribute('value'), models.simpleModel);
+  await judge.selectOption(models.simpleModel);
+  await max.selectOption(models.simpleModel);
+  await min.selectOption(models.regularModel);
+  assert.equal(await max.inputValue(), models.regularModel);
+  assert.equal(await judge.inputValue(), models.simpleModel);
+  assert.equal(await choice('简单任务').inputValue(), models.simpleModel);
+  assert.equal(await choice('复杂任务').inputValue(), models.complexModel);
+  assert.match(await panel.innerText(), /简单任务、复杂任务预计使用 GPT-6.2 Sol/);
+  await page.keyboard.press('Escape');
+  await editor.fill('把这行标题翻译一下');
+  await awaitChoice(models.regularModel, 'low', null);
+  await page.locator('#ringside-judging').waitFor();
+  assert.equal(await page.evaluate(() => window.judgments[0].model), models.simpleModel);
+  await replyEffort('high');
+  await awaitChoice(models.regularModel, 'high', 'ultrafast');
+  await page.locator('#native-usage').click();
+  await max.selectOption(models.simpleModel);
+  assert.equal(await min.inputValue(), models.simpleModel);
+  await max.selectOption('');
+  await min.selectOption('');
+  await judge.selectOption('');
+  await page.evaluate(buildBootstrapScript());
+  assert.equal(await choice('复杂任务').inputValue(), models.complexModel);
+  await page.keyboard.press('Escape');
+  await editor.fill('排查服务崩溃的根因');
+  await awaitChoice(models.complexModel, 'high', 'ultrafast');
+});
+
+test('an execution-only model remains available as a bound but cannot receive a draft for judgment', async () => {
+  await mountExecution({ effortJudge: models.simpleModel });
+  await page.locator('#native-usage').click();
+  const field = name => page.getByRole('combobox', { name, exact: true });
+  await page.evaluate(models => window.__codexRingsideBackground.setEffortModels([
+    { id: models.simpleModel, label: 'GPT-6 Luna', canJudge: false },
+    { id: models.complexModel, label: 'GPT-6.3 Astra' },
+    { id: models.regularModel, label: 'GPT-6.2 Sol' }
+  ]), models);
+  assert.equal(await field('最低模型').locator('option[value="gpt-6-luna"]:enabled').count(), 1);
+  assert.equal(await field('判断模型').locator('option[value="gpt-6-luna"]:enabled').count(), 0);
+  assert.equal(await page.evaluate(() => window.__codexRingsideBackground.hasEffortModel('gpt-6-luna')), false);
+  assert.match(await page.locator('#codex-ringside-panel').innerText(), /所选模型暂不可用/);
+});
+
+const singleProblem = '针对同一个分布式共识协议，严格证明安全性和活性，并穷举验证所有边界条件。';
+const parallelWork = '请让多个子代理并行完成三个相互独立的任务：重构缓存模块、排查内存泄漏、进行安全审计。';
+
+async function enablePremiumEfforts() {
+  // Only the complex model supports all six levels. The initial slider still
+  // describes the regular model until the draft API switches to the new one.
+  await page.evaluate(model => {
+    const { picker, owner } = window.nativeDraft;
+    const target = picker.models.find(item => item.model === model);
+    const visible = owner.updateQueue.memoCache.data.flat().find(item => item instanceof Set);
+    for (const reasoningEffort of ['max', 'ultra']) {
+      target.supportedReasoningEfforts.push({ reasoningEffort });
+      visible.add(reasoningEffort);
+    }
+  }, models.complexModel);
+}
+
+async function mountSixLevelDraft(prefs) {
+  const editor = await mountExecution(prefs);
+  await enablePremiumEfforts();
+  return editor;
+}
+
+const redesign = '根据你的最高审美，帮我重构整个项目的UI和交互';
+
+test('a full UI and interaction redesign selects Astra Ultra on quick send without enabling speed or calling Luna', async () => {
+  const editor = await mountSolAndAstra();
+  await enablePremiumEfforts();
+  assert.deepEqual(await sendImmediately(editor, redesign), [true, models.complexModel, 'ultra']);
+  assert.deepEqual(await effortCalls(), [[models.complexModel, 'ultra', { persistAsDefault: false }]]);
+  await editor.fill('重做全站的界面与交互');
+  await page.waitForTimeout(700);
+  assert.deepEqual(await page.evaluate(() => window.judgments), []);
+  await editor.fill(redesign + '，但不要并行');
+  await awaitChoice(models.complexModel, 'xhigh', null);
+  await page.locator('#ringside-judging').waitFor();
+  await replyEffort('ultra');
+  assert.deepEqual((await effortCalls()).map(call => call[1]), ['ultra', 'xhigh']);
+  await editor.fill('重构整个项目的登录模块');
+  await awaitChoice(models.complexModel, 'high', null);
+});
+
+test('editing a global design task during Ultra confirmation rechecks only the current draft', async () => {
+  const editor = await mountSixLevelDraft({ effortMax: 'ultra' });
+  await page.evaluate(() => {
+    const { selection } = window.nativeDraft;
+    const select = selection.selectComposerModelAndReasoningEffort;
+    const confirmation = Promise.withResolvers();
+    selection.selectComposerModelAndReasoningEffort = (...args) => {
+      if (args[1] !== 'ultra') return select(...args);
+      window.nativeDraft.confirm = () => confirmation.resolve();
+      return confirmation.promise.then(() => select(...args));
+    };
+  });
+  await editor.fill(redesign);
+  await page.waitForFunction(() => !!window.nativeDraft.confirm);
+  await editor.fill('重构登录页的交互');
+  await page.waitForTimeout(100);
+  await page.evaluate(() => window.nativeDraft.confirm());
+  await awaitChoice(models.complexModel, 'high', 'ultrafast');
+  assert.deepEqual((await effortCalls()).map(call => call[1]), ['ultra', 'high']);
+});
+
+test('six-level drafts select Max for one hard problem and Ultra for independent parallel work locally', async () => {
+  const editor = await mountSixLevelDraft({ effortMax: 'ultra' });
+  await editor.fill(singleProblem);
+  await awaitChoice(models.complexModel, 'max', 'ultrafast');
+  await editor.fill(parallelWork);
+  await awaitChoice(models.complexModel, 'ultra', 'ultrafast');
+  assert.deepEqual(await effortCalls(), [
+    [models.complexModel, 'max', { persistAsDefault: false, serviceTier: 'ultrafast' }],
+    [models.complexModel, 'ultra', { persistAsDefault: false, serviceTier: 'ultrafast' }]
+  ]);
+  assert.deepEqual(await page.evaluate(() => window.judgments), []);
+});
+
+for (const effort of ['max', 'ultra']) {
+  test(`six-level drafts apply a judge's ${effort} reply to the first question only`, async () => {
+    const editor = await mountSixLevelDraft({ effortMax: 'ultra', effortJudge: models.simpleModel });
+    await editor.fill('添加设置页面');
+    await awaitChoice(models.regularModel, 'medium', 'priority');
+    await page.locator('#ringside-judging').waitFor();
+    assert.deepEqual(await page.evaluate(() => window.judgments.map(job => job.model)), [models.simpleModel]);
+    await replyEffort(effort);
+    await awaitChoice(models.complexModel, effort, 'ultrafast');
+    await page.evaluate(() => {
+      const { root, owner, draft } = window.nativeDraft;
+      root.dataset.composerPlacement = 'thread';
+      owner.memoizedProps.conversationId = 'started';
+      draft.isNewThreadDraft = false;
+    });
+    await editor.fill('接着只修正一个错别字');
+    await page.waitForTimeout(250);
+    assert.deepEqual(await effortCalls(), [
+      [models.regularModel, 'medium', { persistAsDefault: false, serviceTier: 'priority' }],
+      [models.complexModel, effort, { persistAsDefault: false, serviceTier: 'ultrafast' }]
+    ]);
+  });
+}
+
+test('six-level drafts respect the default xhigh cap and unavailable native levels', async () => {
+  const editor = await mountSixLevelDraft();
+  await editor.fill(parallelWork);
+  await awaitChoice(models.complexModel, 'xhigh', 'ultrafast');
+  await editor.fill('添加设置页面');
+  await awaitChoice(models.regularModel, 'medium', 'priority');
+  await page.evaluate(async () => {
+    const visible = window.nativeDraft.owner.updateQueue.memoCache.data.flat().find(item => item instanceof Set);
+    // Ultra is closer to the desired Max than High, but it enables delegation.
+    visible.delete('xhigh');
+    visible.delete('max');
+    await window.setBackground({ effortMax: 'ultra' });
+  });
+  await editor.fill(singleProblem);
+  await awaitChoice(models.complexModel, 'high', 'ultrafast');
+  await editor.fill('添加设置页面');
+  await awaitChoice(models.regularModel, 'medium', 'priority');
+  await page.evaluate(() => {
+    const visible = window.nativeDraft.owner.updateQueue.memoCache.data.flat().find(item => item instanceof Set);
+    visible.add('xhigh');
+    visible.delete('ultra');
+  });
+  await editor.fill(parallelWork);
+  await awaitChoice(models.complexModel, 'xhigh', 'ultrafast');
+  assert.deepEqual((await effortCalls()).map(([, level]) => level), ['xhigh', 'medium', 'high', 'medium', 'xhigh']);
+});
+
+test('six-level drafts do not reopen a pending or declined native Ultra confirmation', async () => {
+  const editor = await mountSixLevelDraft({ effortMax: 'ultra' });
+  await page.evaluate(() => {
+    const { selection } = window.nativeDraft;
+    const original = selection.selectComposerModelAndReasoningEffort;
+    const confirmation = Promise.withResolvers();
+    window.nativeDraft.decline = () => confirmation.resolve(false);
+    window.nativeDraft.prompts = 0;
+    selection.selectComposerModelAndReasoningEffort = (...args) => {
+      if (args[1] !== 'ultra') return original(...args);
+      window.nativeDraft.prompts++;
+      return confirmation.promise;
+    };
+  });
+  await editor.fill(parallelWork);
+  await page.waitForFunction(() => window.nativeDraft.prompts > 0);
+  await editor.fill(parallelWork + '请分别输出结果。');
+  await page.waitForTimeout(250);
+  assert.equal(await page.evaluate(() => window.nativeDraft.prompts), 1);
+  await page.evaluate(() => window.nativeDraft.decline());
+  await page.locator('#send').focus();
+  await editor.focus();
+  await page.waitForTimeout(250);
+  await editor.fill(parallelWork + '请分别输出结果和测试记录。');
+  await page.waitForTimeout(250);
+  assert.equal(await page.evaluate(() => window.nativeDraft.prompts), 1);
+  await editor.fill('修复一个错别字');
+  await awaitChoice(models.simpleModel, 'low', null);
+});
+
+test('an Ultra judge reply cannot override a request to avoid delegation', async () => {
+  const editor = await mountSixLevelDraft({ effortMax: 'ultra', effortJudge: models.simpleModel });
+  await editor.fill('并行排查三个相互独立的分布式服务崩溃问题，但不要使用子代理。');
+  await awaitChoice(models.complexModel, 'high', 'ultrafast');
+  await page.locator('#ringside-judging').waitFor();
+  await replyEffort('ultra');
+  await page.locator('#ringside-judging').waitFor({ state: 'detached' });
+  await page.locator('#send').focus();
+  await editor.focus();
+  await page.waitForTimeout(250);
+  assert.deepEqual(await effortCalls(), [
+    [models.complexModel, 'high', { persistAsDefault: false, serviceTier: 'ultrafast' }]
+  ]);
 });

@@ -419,3 +419,114 @@ test('task tab preferences survive background changes without storing project or
   assert.equal(normalizeBackground({ taskTabs: { mode: 'other' } }).taskTabs, undefined);
   assert.equal(normalizeBackground({ taskTabs: { mode: 'off' } }).taskTabs.mode, 'off');
 });
+
+test('automatic effort requires a boolean opt-in and persists separately from background and tab settings', async () => {
+  const { store, root } = harness();
+  const receive = createPanelReceiver(store);
+  assert.equal(store.config.autoEffort, undefined);
+  for (const value of ['true', 1, { prompt: 'private draft' }]) {
+    await receive({ autoEffort: value });
+    assert.equal(store.config.autoEffort, undefined);
+  }
+  await store.commit({ source: 'glass', transparency: 37, taskTabs: { mode: 'off' } });
+  const before = await store.rebuild();
+  await receive({ autoEffort: true, prompt: 'private draft' });
+  const { payload } = await store.rebuild();
+  assert.notEqual(payload.key, before.payload.key);
+  assert.deepEqual(payload.config, { ...before.payload.config, autoEffort: true,
+    effortMin: 'low', effortMax: 'xhigh', effortJudge: '' });
+  await store.commit({ source: 'default' });
+  assert.equal(new BackgroundStore({ root }).config.autoEffort, true);
+  await receive({ autoEffort: false });
+  assert.equal(new BackgroundStore({ root }).config.autoEffort, false);
+});
+
+test('the effort range follows the bound being changed and allows a fixed level', async () => {
+  const { store } = harness();
+  const receive = createPanelReceiver(store);
+  const bounds = () => [store.config.effortMin, store.config.effortMax];
+  await receive({ autoEffort: true, effortMin: 'medium', effortMax: 'high' });
+  assert.deepEqual(bounds(), ['medium', 'high']);
+  await receive({ effortMin: 'max' });
+  assert.deepEqual(bounds(), ['max', 'max']);
+  await receive({ effortMax: 'ultra' });
+  assert.deepEqual(bounds(), ['max', 'ultra']);
+  await receive({ effortMax: 'medium' });
+  assert.deepEqual(bounds(), ['medium', 'medium']);
+  await receive({ effortMin: 'xhigh', effortMax: 'high' });
+  assert.deepEqual(bounds(), ['high', 'high']);
+  await receive({ effortMin: 'unknown', effortMax: 5 });
+  assert.deepEqual(bounds(), ['low', 'xhigh']);
+});
+
+test('judging model and range survive switching off and reloading without saving draft or status', async () => {
+  const { store, root } = harness();
+  const receive = createPanelReceiver(store);
+  const settings = { effortMin: 'high', effortMax: 'ultra', effortJudge: 'gpt-6.2-sol' };
+  await receive({ autoEffort: true, ...settings, draft: 'private draft', effortStatus: 'private status' });
+  await receive({ autoEffort: false });
+  await store.commit({ source: 'glass' });
+  const reopened = new BackgroundStore({ root });
+  assert.deepEqual(reopened.config, { ...normalizeBackground({ source: 'glass' }), ...settings, autoEffort: false });
+  assert.doesNotMatch(fs.readFileSync(store.file, 'utf8'), /private/);
+  assert.equal((await reopened.commit({ effortJudge: '' })).effortJudge, '');
+});
+
+test('malformed effort preferences cannot enable automatic selection or pass text as a model ID', () => {
+  for (const effortJudge of [null, 7, ['gpt-6.2-sol'], '/tmp/file', 'private draft', 'id\n', 'a'.repeat(129)]) {
+    const config = normalizeBackground({ autoEffort: 'true', effortMin: 'low', effortJudge });
+    assert.equal(config.autoEffort, false);
+    assert.equal(config.effortJudge, '');
+  }
+});
+
+test('model and speed choices are opt-in and survive changing the master switch and background', async () => {
+  const { store, root } = harness();
+  const receive = createPanelReceiver(store);
+  await receive({ autoEffort: true, effortJudge: 'gpt-6.2-sol', effortMin: 'medium' });
+  const initial = store.config;
+  const execution = {
+    autoModel: true, simpleModel: 'gpt-6.2-sol', regularModel: 'gpt-6.3-astra', complexModel: 'gpt-6-luna',
+    autoSpeed: true, allowFast: true, allowUltrafast: false
+  };
+  for (const key of Object.keys(execution)) assert.equal(Object.hasOwn(initial, key), false);
+  await receive(execution);
+  await receive({ autoEffort: false });
+  await store.commit({ source: 'glass' });
+  const reopened = new BackgroundStore({ root });
+  assert.deepEqual(reopened.config, { ...initial, ...execution, source: 'glass', autoEffort: false });
+  await reopened.commit({ autoEffort: true, autoModel: false, allowFast: false });
+  assert.deepEqual(store.read(), { ...initial, ...execution, source: 'glass', autoModel: false, allowFast: false });
+});
+
+test('automatic execution settings reject non-boolean flags, special models and arbitrary text', () => {
+  const initial = normalizeBackground({ autoEffort: true });
+  for (const id of ['gpt-cyber', 'gpt-6-DAYBREAK', 'gpt-', 'gpt-..', 'gpt-invalid/path', 'gpt-private draft',
+    'other', 'gpt-' + 'x'.repeat(125), ['gpt-6-luna'], { model: 'gpt-6.2-sol' }]) {
+    assert.deepEqual(normalizeBackground({
+      ...initial, simpleModel: id, regularModel: id, complexModel: id,
+      autoModel: 1, autoSpeed: 'true', allowFast: [], allowUltrafast: {}
+    }), initial);
+  }
+  assert.equal(normalizeBackground({ autoSpeed: true, allowUltrafast: true }).autoEffort, undefined);
+});
+
+test('execution model bounds persist separately and clearing a bound restores the saved preferences', async () => {
+  const { store, root } = harness();
+  const defaults = { autoEffort: true, autoModel: true, simpleModel: 'gpt-6-luna',
+    regularModel: 'gpt-6.2-sol', complexModel: 'gpt-6.3-astra', effortJudge: 'gpt-6-luna' };
+  const original = await store.commit(defaults);
+  const prefs = await store.commit({ modelMin: 'gpt-6.2-sol', modelMax: 'gpt-6.3-astra' });
+  assert.deepEqual(new BackgroundStore({ root }).config, { ...original,
+    modelMin: 'gpt-6.2-sol', modelMax: 'gpt-6.3-astra' });
+  assert.equal(prefs.effortJudge, 'gpt-6-luna');
+  await store.commit({ modelMax: 'gpt-6-luna' });
+  assert.equal(store.config.modelMin, 'gpt-6-luna');
+  await store.commit({ modelMin: 'gpt-6.2-astra' });
+  assert.equal(store.config.modelMax, 'gpt-6.2-astra');
+  await store.commit({ modelMax: '' });
+  assert.equal(store.config.modelMax, undefined);
+  assert.equal(store.config.modelMin, 'gpt-6.2-astra');
+  assert.deepEqual(await store.commit({ modelMin: '' }), original);
+  assert.deepEqual(await store.commit({ modelMin: 'gpt-unknown', modelMax: ['gpt-6-luna'] }), original);
+});

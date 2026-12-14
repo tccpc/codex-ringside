@@ -40,7 +40,7 @@
   </nav>
   <div data-sidebar-navigation-root>侧栏</div>
   <main data-app-shell-main-surface>
-    <p>模拟的 Codex 侧栏。点击圆环打开背景设置，悬停查看额度；悬停面板的“用量菜单”打开官方菜单。</p>
+    <p>模拟的 Codex 侧栏。点击圆环打开设置，悬停查看额度；悬停面板的“用量菜单”打开官方菜单。</p>
     <div id="states"></div>
     <div id="backgrounds"></div>
     <p><button id="theme">切换明暗</button> <button id="opaque">切换 electron-opaque</button> <button id="settings">切换设置页</button></p>
@@ -49,6 +49,8 @@
 <div id="native-menu" role="menu" hidden><button role="menuitem" id="manage-usage">管理用量</button></div>
 <script src="../../src/usage-view.js"></script>
 <script src="../../src/card.js"></script>
+<script src="../../src/model-order.js"></script>
+<script src="../../src/panel-style.js"></script>
 <script src="../../src/background.js"></script>
 <script>
   window.nativeOpens = 0;

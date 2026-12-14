@@ -2,7 +2,7 @@
 //
 //   bridge snapshot <app>
 //   bridge watch    <app>
-//   bridge quit     <app> <pid> <key> <stamp>
+//   bridge quit     <app> <pid> <key> <stamp> [frontmostPid]
 //   bridge launch   <app> <port>
 //   bridge show     <app> <pid> <key> <stamp> <frontmostPid>
 //   bridge wallpaper <app>
@@ -77,24 +77,42 @@ func debugPort(_ command: String) -> Int? {
     return Int(command[range].split(separator: "=").last ?? "")
 }
 
+// AppKit can report "finished" before the host has a window. Only compare owner
+// PIDs during early startup. No screenshots, no window titles read or retained.
+func hasOnscreenWindow(_ app: NSRunningApplication) -> Bool? {
+    guard !app.isActive, let date = app.launchDate, date.timeIntervalSinceNow >= -8,
+          let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+              as? [[String: Any]], !windows.isEmpty else { return nil }
+    return windows.contains { $0[kCGWindowOwnerPID as String] as? pid_t == app.processIdentifier }
+}
+
 func describe(_ app: NSRunningApplication) -> [String: Any] {
     let command = commandLine(app.processIdentifier)
+    let port = command.flatMap(debugPort)
+    let bundle = app.bundleURL.flatMap { Bundle(url: $0) }
+    let build = bundle?.object(forInfoDictionaryKey: "CFBundleVersion") as? String
+    let onscreen = port == nil ? hasOnscreenWindow(app) : nil
     return [
         "pid": Int(app.processIdentifier),
         "key": processKey(app),
+        "bundleID": (app.bundleIdentifier ?? bundle?.bundleIdentifier) as Any? ?? NSNull(),
+        "build": build as Any? ?? NSNull(),
         "launchedAt": launchMs(app),
         "finishedLaunching": app.isFinishedLaunching,
+        "onscreen": onscreen as Any? ?? NSNull(),
         "argumentsKnown": command != nil,
-        "debugPort": command.flatMap(debugPort) as Any? ?? NSNull()
+        "debugPort": port as Any? ?? NSNull()
     ]
 }
 
 func snapshot(_ appPath: String) -> [String: Any] {
-    [
+    // An input arriving while the snapshot is assembled must still veto a quit.
+    let stamp = inputStamp()
+    return [
         "apps": runningApps(appPath).map(describe),
         "frontmostPid": NSWorkspace.shared.frontmostApplication.map { Int($0.processIdentifier) } as Any? ?? NSNull(),
         "inputIdleMs": inputIdleMs(),
-        "inputStamp": inputStamp()
+        "inputStamp": stamp
     ]
 }
 
@@ -186,10 +204,22 @@ case "watch":
     watch(appPath)
 
 case "quit":
-    guard args.count == 6 else { fail("usage: bridge quit <app> <pid> <key> <stamp>") }
-    // The user started working between the decision and now: leave the app alone.
-    guard String(inputStamp()) == args[5], let app = find(appPath, pid: args[3], key: args[4]) else {
-        emit(["accepted": false])
+    guard args.count == 6 || args.count == 7 else { fail("usage: bridge quit <app> <pid> <key> <stamp> [frontmostPid]") }
+    // Recheck the foreground decision as well as input immediately before asking to quit.
+    let expectedFrontmost = args.count == 7 ? args[6] : args[3]
+    let apps = runningApps(appPath)
+    guard apps.count == 1, let app = apps.first, app.isFinishedLaunching,
+          String(app.processIdentifier) == args[3], processKey(app) == args[4],
+          let command = commandLine(app.processIdentifier), debugPort(command) == nil else {
+        emit(["accepted": false, "reason": "client-changed"])
+        break
+    }
+    guard let frontmost = NSWorkspace.shared.frontmostApplication, String(frontmost.processIdentifier) == expectedFrontmost else {
+        emit(["accepted": false, "reason": "foreground-changed"])
+        break
+    }
+    guard String(inputStamp()) == args[5] else {
+        emit(["accepted": false, "reason": "user-input"])
         break
     }
     emit(["accepted": app.terminate()])

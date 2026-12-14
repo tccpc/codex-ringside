@@ -3,6 +3,9 @@
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 const MAX_LAUNCH_AGE_MS = 8000;
 const MAX_STARTUP_WAIT_MS = 30000;
+const UPDATE_GAP_MS = 60000;
+const UPDATE_BACKGROUND_GRACE_MS = 3000;
+const UPDATE_IDLE_MS = 1000;
 const QUIT_TIMEOUT_MS = 10000;
 
 // Decides whether a freshly opened Codex may be swapped for one with the debugging port.
@@ -13,6 +16,7 @@ class StartupController {
     this.allowClientRestart = allowClientRestart === true;
     this.seen = new Set();
     this.waiting = new Map();
+    this.host = null;
     this.baselined = false;
     this.busy = false;
     this.stopped = false;
@@ -30,13 +34,44 @@ class StartupController {
     }
   }
 
+  // The updater replaces the bundle on disk before the old process necessarily exits.
+  // Pin its build at first sight, and only match the next unambiguous process.
+  observeHost({ apps }) {
+    const previous = this.host;
+    if (previous && !apps.some(app => app.key === previous.key)) previous.goneAt ??= this.now();
+    if (apps.length !== 1) return false;
+    const [app] = apps;
+    if (app.key !== previous?.key) {
+      const { key, pid, launchedAt, bundleID, build } = app;
+      const updated = previous && pid !== previous.pid && launchedAt > previous.launchedAt
+        && bundleID && bundleID === previous.bundleID && build && previous.build && build !== previous.build
+        && this.now() - previous.goneAt <= UPDATE_GAP_MS;
+      this.host = { key, pid, launchedAt, bundleID, build, desktopUpdate: !!updated };
+    }
+    this.host.goneAt = null;
+    return this.host.desktopUpdate;
+  }
+
+  untouched(snapshot, age, launch) {
+    if (snapshot.inputIdleMs >= age) return true;
+    if (!launch.desktopUpdate || !(snapshot.inputIdleMs >= 0) || !Number.isInteger(snapshot.inputStamp)) return false;
+    // The idle clock is system-wide. An update can start while the user is still
+    // working elsewhere. Only discount events sampled while the new app was
+    // still offscreen and behind another app, even if AppKit says it is ready.
+    if (!launch.wasFrontmost && !launch.wasOnscreen && snapshot.frontmostPid > 0 && age <= MAX_LAUNCH_AGE_MS) {
+      launch.earlyStamp = snapshot.inputStamp;
+    }
+    return launch.earlyStamp === snapshot.inputStamp;
+  }
+
   async waitForLaunch(app, snapshot, reason) {
     this.pendingLaunch = true;
-    if (this.waiting.get(app.key) === reason) return;
-    this.waiting.set(app.key, reason);
+    const launch = this.waiting.get(app.key);
+    if (launch.reason === reason) return;
+    launch.reason = reason;
     await this.adapter.record('waiting-for-launch', {
       reason, processKey: app.key, ageMs: this.now() - app.launchedAt,
-      inputIdleMs: snapshot.inputIdleMs
+      inputIdleMs: snapshot.inputIdleMs, desktopUpdate: launch.desktopUpdate
     });
   }
 
@@ -61,6 +96,7 @@ class StartupController {
       await this.adapter.record('observing', { existingApps: snapshot.apps.length });
       return;
     }
+    const desktopUpdate = this.observeHost(snapshot);
     // Anything already running when we start is somebody's work session: never touch it.
     if (!this.baselined) {
       this.remember(snapshot.apps);
@@ -81,16 +117,24 @@ class StartupController {
       }
       const age = this.now() - app.launchedAt;
       // Discover within eight seconds; a known, untouched launch can take longer after an update.
-      const maxAge = this.waiting.has(app.key) ? MAX_STARTUP_WAIT_MS : MAX_LAUNCH_AGE_MS;
+      const pending = this.waiting.get(app.key);
+      const maxAge = pending ? MAX_STARTUP_WAIT_MS : MAX_LAUNCH_AGE_MS;
       const timely = age >= 0 && age <= maxAge;
-      if (!timely || !(snapshot.inputIdleMs >= age)) {
+      // Preserve window history even while two processes overlap. Unknown visibility
+      // cannot establish that an input was received before the first window.
+      const launch = pending ?? {};
+      launch.desktopUpdate = desktopUpdate;
+      launch.wasFrontmost ||= snapshot.frontmostPid === app.pid;
+      launch.wasOnscreen ||= app.onscreen !== false;
+      if (!timely || !this.untouched(snapshot, age, launch)) {
         this.remember([app]);
         await this.adapter.record('skipped-active-or-background', {
           reason: timely ? 'user-input' : 'launch-window-expired', processKey: app.key,
-          ageMs: age, inputIdleMs: snapshot.inputIdleMs
+          ageMs: age, inputIdleMs: snapshot.inputIdleMs, desktopUpdate
         });
         continue;
       }
+      this.waiting.set(app.key, launch);
       candidates.push(app);
     }
     // Updaters can briefly overlap the exiting process with its replacement.
@@ -100,14 +144,22 @@ class StartupController {
     }
     const app = candidates[0];
     if (!app) return;
-    if (!app.argumentsKnown || !app.finishedLaunching || snapshot.frontmostPid !== app.pid) {
+    // Give the replacement time to activate. An updater can also leave a new
+    // instance in the background indefinitely. Never activate that instance.
+    const backgroundUpdate = desktopUpdate && !this.waiting.get(app.key).wasFrontmost && snapshot.frontmostPid > 0
+      && this.now() - app.launchedAt >= UPDATE_BACKGROUND_GRACE_MS;
+    if (!app.argumentsKnown || !app.finishedLaunching || (snapshot.frontmostPid !== app.pid && !backgroundUpdate)) {
       await this.waitForLaunch(app, snapshot, !app.argumentsKnown ? 'arguments-unavailable'
         : !app.finishedLaunching ? 'still-launching' : 'background');
       return;
     }
+    if (desktopUpdate && snapshot.inputIdleMs < UPDATE_IDLE_MS) {
+      await this.waitForLaunch(app, snapshot, 'waiting-for-idle');
+      return;
+    }
     if (this.lastAttemptAt && this.now() - this.lastAttemptAt < this.cooldownMs) {
       this.remember([app]);
-      await this.adapter.record('skipped-cooldown');
+      await this.adapter.record('skipped-cooldown', { desktopUpdate });
       return;
     }
     if (await this.adapter.portInUse()) {
@@ -116,45 +168,47 @@ class StartupController {
     }
     // Remember attempted and rejected processes, so a running window is never revisited later.
     this.remember([app]);
-    await this.handoff(app, snapshot);
+    await this.handoff(app, snapshot, desktopUpdate);
   }
 
-  async handoff(app, snapshot) {
+  async handoff(app, snapshot, desktopUpdate) {
     if (this.stopped) return;
     // The receipt must be durable before quitting, so a crash here cannot become a restart loop.
     this.lastAttemptAt = this.now();
-    await this.adapter.record('attempt', { lastAttemptAt: this.lastAttemptAt, processKey: app.key });
+    await this.adapter.record('attempt', { lastAttemptAt: this.lastAttemptAt, processKey: app.key, desktopUpdate });
     if (this.stopped) return;
 
-    const quit = await this.adapter.quit(app, snapshot.inputStamp);
+    const quit = await this.adapter.quit(app, snapshot.inputStamp, snapshot.frontmostPid);
     if (!quit.accepted) {
-      await this.adapter.record('quit-refused');
+      await this.adapter.record('quit-refused', { desktopUpdate, reason: quit.reason });
       return;
     }
 
-    const absent = await this.waitForExit(app);
+    const absent = await this.waitForExit(app, desktopUpdate);
     if (!absent) return;
 
     await this.sleep(250);
     const beforeLaunch = await this.adapter.snapshot();
     if (this.stopped || beforeLaunch.apps.length) {
       this.remember(beforeLaunch.apps);
-      await this.adapter.record('reopen-canceled');
+      await this.adapter.record('reopen-canceled', { desktopUpdate });
       return;
     }
 
     // Past a successful quit, input only suppresses focus; the app itself is always reopened.
     const opened = await this.adapter.launch();
     if (!opened.launched) {
-      await this.adapter.record('launch-failed');
+      await this.adapter.record('launch-failed', { desktopUpdate });
       return;
     }
     if (opened.key) this.seen.add(opened.key);
     if (this.stopped) return;
 
     const beforeShow = await this.adapter.snapshot();
+    this.observeHost(beforeShow);
     this.remember(beforeShow.apps);
-    const undisturbed = absent.inputStamp === snapshot.inputStamp
+    const undisturbed = snapshot.frontmostPid === app.pid
+      && absent.inputStamp === snapshot.inputStamp
       && beforeLaunch.inputStamp === snapshot.inputStamp
       && beforeShow.inputStamp === snapshot.inputStamp
       && beforeShow.frontmostPid === beforeLaunch.frontmostPid
@@ -162,22 +216,22 @@ class StartupController {
     const shown = undisturbed && !this.stopped
       ? await this.adapter.show(opened, snapshot.inputStamp, beforeLaunch.frontmostPid)
       : { shown: false };
-    await this.adapter.record('reopened', { shown: !!shown.shown, processKey: opened.key });
+    await this.adapter.record('reopened', { shown: !!shown.shown, processKey: opened.key, desktopUpdate });
   }
 
-  async waitForExit(app) {
+  async waitForExit(app, desktopUpdate) {
     const deadline = this.now() + QUIT_TIMEOUT_MS;
     while (!this.stopped && this.now() < deadline) {
       await this.sleep(200);
       const current = await this.adapter.snapshot();
       if (current.apps.some(other => other.key !== app.key)) {
         this.remember(current.apps);
-        await this.adapter.record('another-instance-started');
+        await this.adapter.record('another-instance-started', { desktopUpdate });
         return null;
       }
       if (current.apps.length === 0) return current;
     }
-    if (!this.stopped) await this.adapter.record('quit-timeout');
+    if (!this.stopped) await this.adapter.record('quit-timeout', { desktopUpdate });
     return null;
   }
 }

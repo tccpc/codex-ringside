@@ -6,6 +6,7 @@ const CDP_PORT = 39222;
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
 const PANEL_BINDING = '__codexRingsideSend';
 const USAGE_BINDING = '__codexRingsideReadUsage';
+const EFFORT_BINDING = '__codexRingsideJudgeEffort';
 
 // The endpoint can run code inside Codex, so never follow a target to anywhere but this machine.
 function assertLoopback(url, port = CDP_PORT) {
@@ -27,9 +28,17 @@ function isMainWindow(target) {
 }
 
 function buildBootstrapScript() {
-  const [usage, card, background, source, tabs] = ['usage-view.js', 'card.js', 'background.js', 'task-source.js', 'task-tabs.js']
-    .map(name => fs.readFileSync(path.join(__dirname, name), 'utf8'));
-  return `(() => {\nwindow.__codexPlusCard?.destroy?.();\nwindow.__codexPlusBackground?.destroy?.();\n${usage}\n${card}\n${background}\ninstallCodexRingsideCard(createRingsideUsageView);\ninstallCodexRingsideBackground();\n${source}\n${tabs}\ninstallRingsideTaskTabs(readRingsideProjects, window.__codexRingsideBackground, 'codex');\n})()`;
+  const scripts = ['usage-view.js', 'card.js', 'model-order.js', 'panel-style.js', 'background.js', 'task-source.js', 'task-tabs.js',
+    'effort-rules.js', 'effort-timing.js', 'task-routing.js', 'auto-effort.js'].map(name => fs.readFileSync(path.join(__dirname, name), 'utf8'));
+  return `(() => {
+    window.__codexPlusCard?.destroy?.();
+    window.__codexPlusBackground?.destroy?.();
+    ${scripts.join('\n')}
+    installCodexRingsideCard(createRingsideUsageView);
+    installCodexRingsideBackground();
+    installRingsideTaskTabs(readRingsideProjects, window.__codexRingsideBackground, 'codex');
+    installRingsideAutoEffort(recommendRingsideEffort, window.__codexRingsideBackground);
+  })()`;
 }
 
 const updateExpression = value => `window.__codexRingsideCard?.update(${JSON.stringify(value)})`;
@@ -115,6 +124,7 @@ class CdpSession {
   }
 
   close() {
+    this.onClose?.();
     this.rejectPending();
     this.socket?.close();
     this.socket = null;
@@ -130,14 +140,22 @@ class RendererInjector {
     this.background = null;
     this.onPanelMessage = null;
     this.onReadUsage = null;
+    this.effortModels = [];
+    this.effortService = null;
     this.scanning = false;
     this.stopped = false;
   }
 
   async connectSession(session) {
     const notify = message => session.evaluate(backgroundCall('notify', message));
+    session.onClose = () => this.effortService?.cancel(session);
     session.onBinding = ({ name, payload }) => {
       if (name === PANEL_BINDING) this.onPanelMessage?.(payload, notify);
+      if (name === EFFORT_BINDING && this.effortService) {
+        this.effortService.classify(session, payload).then(result => {
+          if (result) return session.evaluate(`window.__ringsideAutoEffort?.receive(${JSON.stringify(result)})`);
+        }).catch(() => {});
+      }
       if (name === USAGE_BINDING && this.onReadUsage) {
         // Only the requesting window receives task names. The renderer can
         // request the current snapshot, never a path, account or date range.
@@ -149,6 +167,7 @@ class RendererInjector {
     await session.connect();
     await session.request('Runtime.addBinding', { name: PANEL_BINDING });
     await session.request('Runtime.addBinding', { name: USAGE_BINDING });
+    await session.request('Runtime.addBinding', { name: EFFORT_BINDING });
   }
 
   // Images travel once: a window that already has one only needs the new settings.
@@ -185,6 +204,7 @@ class RendererInjector {
           await session.evaluate(script);
           if (this.currentValue) await session.evaluate(updateExpression(this.currentValue));
           await this.syncBackground(session);
+          await session.evaluate(backgroundCall('setEffortModels', this.effortModels));
           if (this.stopped) {
             session.close();
             return;
@@ -224,6 +244,11 @@ class RendererInjector {
   async setBackground(background) {
     this.background = background;
     await this.eachSession(session => this.syncBackground(session));
+  }
+
+  async setEffortModels(models) {
+    this.effortModels = models;
+    await this.eachSession(session => session.evaluate(backgroundCall('setEffortModels', models)));
   }
 
   stop() {

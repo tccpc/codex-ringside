@@ -2,11 +2,11 @@
 
 English · [简体中文](README.zh-CN.md)
 
-Track local token usage by task and model, switch between project tabs and customize your Codex background on macOS.
+Track local token usage, switch between project tasks and let Ringside choose reasoning effort for new Codex tasks on macOS.
 
-Rings replace the native sidebar usage icon in place. Hover for your plan, remaining allowance, credit balance, reset times and reset cards; click to open the original background settings and configure a wallpaper, image or glass background. Image controls include cropping, positioning, zoom, blur and color adjustments. The hover details' usage-menu button preserves the native menu and its management actions.
+Hover over the sidebar rings to see your plan, remaining allowance, credit balance, reset times and reset cards. Click a ring to configure **自动选择** (Automatic selection) or customize your background and task bar under **外观与布局** (Appearance and layout). The hover panel's usage-menu button preserves the native menu and its management actions.
 
-Credit balances are grouped and rounded to whole credits, including zero; unlimited balances are labeled explicitly, and missing balances are omitted. Credit-only accounts show a balance summary instead of a percentage ring. Account changes, connection failures and data older than 150 seconds clear old account values. On older clients without a compatible usage button, a separate ring opens background settings on click. Removing the add-on restores the native icon.
+Credit balances are grouped and rounded to whole credits, including zero. Unlimited balances are labeled explicitly, and missing balances are omitted. Credit-only accounts show a balance summary instead of a percentage ring. Account changes, connection failures and data older than 150 seconds clear old account values. On older clients without a compatible usage button, a separate ring opens Ringside settings. Removing the add-on restores the native icon.
 
 **Unofficial community add-on. Not affiliated with or endorsed by OpenAI.** Parts are adapted from [Codex Usage Card](https://github.com/Lorie7813/codex-usage-card); see [NOTICE](NOTICE).
 
@@ -31,9 +31,57 @@ These figures cover records on this Mac. They can differ from account-wide usage
 
 Click a tab at the bottom of the window to open the task through the Codex sidebar. Tabs are grouped by project. A blue spinner marks running tasks, a green check marks unread tasks for review, and amber icons indicate requests for approval or input. Opening a task can clear its unread marker. Ringside can only show local tasks that Codex has loaded in the sidebar, including rows it keeps loaded in collapsed projects.
 
-Click the usage ring or the settings button at the right end of the bar. Under **底部任务栏 · 项目分组**, choose **仅有任务时** (default, hide empty projects), **项目常显** (show all projects) or **关闭标签栏** (hide the bar). Click a project name in the bottom bar to start a new chat. When the sidebar lists that project, it scrolls into view and is briefly highlighted. Click a task title to resume the existing chat.
+Click the usage ring and open **外观与布局 → 底部任务栏 · 项目分组**, or use the settings button at the right end of the bar. Choose **仅有任务时** (default, hide empty projects), **项目常显** (show all projects) or **关闭标签栏** (hide the bar). Click a project name in the bottom bar to start a new chat. When the sidebar lists that project, it scrolls into view and is briefly highlighted. Click a task title to resume the existing chat.
 
 Right-click a project name or focus it and press Shift+F10. Choose **固定到底栏** to pin the project or **取消固定** to unpin it. Pinned projects stay on the left in pin order and scroll independently. You can also right-click a project in the sidebar and choose **固定到底栏** or **取消底栏固定**, independently of the built-in Pin action. This works even for empty projects. Pinning from the sidebar when the bar is off re-enables **仅有任务时**.
+
+## Automatic reasoning effort, model and speed for new tasks
+
+Click the usage ring, open **自动选择** (Automatic selection) and enable **自动选择思考强度** (Automatic reasoning effort). This preference is off by default and persists across restarts.
+
+**Only the first draft of a new task is eligible.** Type or paste your request and check the selection in the native Codex picker. Manual choices take precedence for the rest of that draft. Follow-ups leave the selection alone, and global defaults stay unchanged.
+
+The six-level scale shows the allowed range, initially **Light to Extra High**. Drag either endpoint or click a level to move the nearer bound. To allow all six levels, keep **最低强度** at Light and raise **最高强度** to **Ultra**. Each level must be supported by the selected model and enabled in Codex. Ultra can use subagents. Any confirmation Codex requires remains up to you.
+
+| Example request | Local suggestion before applying limits |
+|---|---|
+| Fix a typo in the README | Light |
+| Add a button to the home page | Medium |
+| Debug a login crash | High |
+| Refactor the entire project | Extra High |
+| Redesign the UI across the entire app. Keep the interactions unchanged. | Extra High |
+| Plan a zero-downtime production migration | Extra High |
+| Formally verify a single distributed protocol for all possible interleavings | Max |
+| Redesign the UI and interactions across the entire app | Ultra |
+| Run independent tasks in parallel to refactor the cache, debug a memory leak and conduct a security audit | Ultra |
+
+Set equal bounds to lock the effort, or request a level on its own line, such as `Reasoning effort: High`. Ringside chooses the nearest available level within the bounds or keeps the current selection if none qualifies. A missing level alone never triggers Ultra.
+
+**判断模型** (Classifier) defaults to local rules. For model-based classification, try GPT-6 Luna first or switch to GPT-6.2 Sol. See [OpenAI’s model selection guidance](https://developers.openai.com/api/docs/guides/model-selection). The classifier estimates difficulty independently of execution model bounds.
+
+**Choosing a classifier model sends draft text before submission and uses additional allowance.** Local rules apply as you type, so you can send immediately. After a pause of about half a second in the focused composer, the classifier reviews the choice in the background. Edits cancel an outdated request. Ringside can review a quick revision immediately after the next pause, then allows one more request every four seconds during continuous edits. Sending early, a timeout or an unavailable classifier leaves the local choice in effect. Explicit effort requests and equal bounds skip remote classification.
+
+Ringside classifies common greetings such as `hi` and simple arithmetic such as `1+1` locally as Simple. If you continue typing a request such as “Hi, help me debug a login crash”, Ringside reassesses the full draft.
+
+Ringside considers what will change and how widely it applies. A product-wide redesign can split visual design and interaction flows between agents. Editing one page, recoloring every button or requesting sequential work does not qualify on that basis. Clear local Ultra selections skip classifier review. Your effort bounds, model support and any Codex confirmation still apply.
+
+The rules and classifier prompt draw on [OpenAI reasoning guidance](https://developers.openai.com/api/docs/guides/reasoning#reasoning-effort) and the [Codex models guide](https://developers.openai.com/codex/models/). Ringside's estimates can be wrong.
+
+### Execution model and speed
+
+Under **自动选择**, **跨模型自动选择** (Automatic model selection) and **自动选择速度** (Automatic speed) are separate switches. Both are off by default. Model and speed follow task difficulty, so raising the effort floor to High still leaves a typo fix in the Simple category.
+
+**最低模型** and **最高模型** optionally set the lowest and highest execution models. Both default to **不限** (unrestricted). Set them to the same model to pin it. A minimum of GPT-6.2 Sol raises a simple task from GPT-6 Luna to Sol without changing the saved preference or restricting the classifier. The panel previews the effective choices. Clearing the bounds restores your preferences.
+
+Ringside orders the model families Luna, Terra, Sol and Astra, with older versions first in each family. Performance depends on the task. With either bound set, Ringside looks for the nearest model in that interval that supports an allowed effort. If none qualifies, the native selection stays unchanged. Without bounds, an unavailable preference falls back to the current model.
+
+| Difficulty | Suggested model | Automatic speed preference |
+|---|---|---|
+| Simple (Light) | GPT-6 Luna | Standard |
+| Routine (Medium) | GPT-6.2 Sol | Fast → Standard |
+| Complex (High or above) | GPT-6.3 Astra | Ultra Fast → Fast → Standard |
+
+Enable **自动选择速度** and allow Fast and Ultra Fast separately. Both [consume additional usage](https://learn.chatgpt.com/docs/agent-configuration/speed). With neither checked, automatic speed chooses Standard. Unsupported or disallowed tiers are skipped. If speed eligibility is unknown or managed by your organization, Ringside leaves the native setting alone. Speed selection never changes the model. Ultra Fast speed and Ultra reasoning are separate settings.
 
 ## Install
 
@@ -129,7 +177,9 @@ Reinstalling preserves observe mode; `--observe` explicitly disables startup han
 
 A fresh installation automatically applies the bundled wallpaper: image source, cover layout, 134% zoom, top-left alignment, zero transparency and blur, 100% brightness/contrast/saturation, and no crop. The image is stored inside the add-on's directory; no separate download or file selection is needed. Upgrades, reinstalls and Codex Plus migrations preserve existing images and settings, including leaving backgrounds off for users who never enabled them. You can change the image, adjust the controls or turn the background off at any time. Framing varies with window proportions; the client's light/dark appearance setting is preserved.
 
-Click a ring, or press Enter or Space while focused, to open background settings. The hover details' background settings button, right-click and Shift+F10 also work. Open the native usage menu through the separate button in the hover details or ArrowDown while the ring is focused; this entry is hidden on clients without a compatible native usage button. Panel changes apply immediately; CLI changes apply within five seconds.
+Click a ring and select **外观与布局** (Appearance and layout), or go there directly with **背景设置** in the hover panel. Right-clicking the ring or pressing Enter, Space or Shift+F10 while focused also opens settings. Panel changes apply immediately. CLI changes apply within five seconds.
+
+Open the native usage menu from the hover panel or press ArrowDown while the ring is focused. This entry is hidden on clients without a compatible native usage button.
 
 | Source | Behavior |
 | --- | --- |
@@ -171,7 +221,7 @@ Find a background image on these sites:
 | [Unsplash](https://unsplash.com/wallpapers) | HD photography wallpapers covering nature, travel, animals and more |
 | [Pexels](https://www.pexels.com/search/desktop%20wallpaper/) | A photography library with desktop, 4K and dark wallpaper categories |
 
-Download an image to your Mac, click a sidebar ring, then choose the `image` source and select the file. You can also set it as your macOS desktop wallpaper and choose the `wallpaper` source to align the background with your desktop.
+Download an image to your Mac, click a sidebar ring and open **外观与布局**. Choose the `image` source and select the file. You can also set it as your macOS desktop wallpaper and choose the `wallpaper` source to align the background with your desktop.
 
 ## Status and troubleshooting
 
@@ -189,9 +239,16 @@ Missing or expired allowance data is shown as unavailable. Account switches rese
 
 ## Startup safeguards
 
-Only a newly launched instance discovered within eight seconds is considered. Before handoff it must be the only instance, fully launched, in the foreground, and have received no keyboard, click or scroll input since launch. Its command line must be known with no debug port, port 39222 must be free, and the previous attempt must be over 120 seconds old.
+If only a page or renderer restarts and the debug port remains available, the agent restores the add-on on its next scan. Scans run every five seconds.
 
-After a desktop update, temporary failures to read arguments, overlapping old/new processes, a retiring port listener, or a window still starting are retried until thirty seconds after launch. User input cancels that candidate permanently. The native helper checks process changes once per second to catch missed workspace launch notifications; unchanged state does not spawn additional snapshot processes. If startup is skipped or times out, save your work, quit with ⌘Q and reopen the original icon, waiting for the rings before interacting.
+For ordinary launches, only a new instance discovered within eight seconds is considered. Before handoff it must be the only instance, fully launched, in the foreground, and have received no keyboard, click or scroll input since launch. Its command line must be known with no debug port, port 39222 must be free, and the previous attempt must be over 120 seconds old.
+
+**After a desktop update**, Ringside looks for the same app with a different process ID and build number within 60 seconds of observing the old process disappear. Only that replacement qualifies for two exceptions.
+
+- If the new process stays in the background, Ringside can reopen it there once it has finished launching and is at least three seconds old. Ringside does not request focus.
+- System input counters include activity in other apps. During the first eight seconds, Ringside can discount input while another app is in front and the replacement has never shown a window or come forward. Handoff requires at least one second of inactivity. Input after a window appears, the app comes forward, or window visibility becomes unknown cancels the handoff.
+
+Temporary failures to read arguments, overlapping old/new processes, a retiring port listener and a window still starting are retried until thirty seconds after launch. The native helper checks process changes once per second to catch missed workspace launch notifications. Unchanged state does not spawn additional snapshot processes. In `status`, `startup.desktopUpdate` identifies an update and `startup.shown` records whether Ringside brought the reopened window forward. If startup is skipped or times out, save your work, quit with ⌘Q and reopen the original icon, waiting for the rings before interacting.
 
 An app already running when the agent starts is never handed off. Only normal system `terminate()` is used: refusal or a ten-second exit timeout ends the attempt. User activity during handoff prevents focus stealing. Normal startup can take a few extra seconds and show the window reopening once.
 
@@ -210,6 +267,8 @@ Ringside starts the host's bundled `codex app-server`, reads `account/rateLimits
 **The debug endpoint has no authentication.** Local software can execute JavaScript in the desktop renderer through it. Never expose, forward or proxy port 39222. Use this add-on only where you trust the other local software.
 
 Task tabs use sidebar metadata in the window. Preferences store the display mode and hashed IDs of pinned projects. Ringside has no telemetry and does not open project files or the conversation database.
+
+Automatic effort saves its switches, bounds, classifier and execution model IDs and speed preferences. While enabled, Ringside queries the sign-in type and model catalog. Local classification keeps draft text inside the window. Selecting a judge sends up to 4,096 characters from the first draft (both ends for long drafts) through the background agent to the bundled Codex CLI for an ephemeral read-only classification with the current ChatGPT login. Ringside does not attach files, conversation history or project contents, or write the draft to its own logs or settings.
 
 The first hover reads usage metadata from JSONL files under `sessions/` and `archived_sessions/` in `CODEX_HOME` (default `~/.codex`), including `.jsonl.zst` when supported. Task names come from `session_index.jsonl`. Ringside skips message bodies, keeps the report in memory and sends it only to the requesting desktop window. It never uploads the report or writes it to disk.
 

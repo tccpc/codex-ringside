@@ -1,6 +1,6 @@
 // Runs inside the Codex renderer. Must stay self-contained: cdp.cjs injects this file as text.
 function installCodexRingsideBackground() {
-  const VERSION = 15;
+  const VERSION = 21;
   const KEY = '__codexRingsideBackground';
   const ATTRIBUTE = 'data-ringside-background';
   const PAGE_LAYER = 'data-ringside-page-layer';
@@ -24,6 +24,9 @@ function installCodexRingsideBackground() {
   const THEMES = [['system', '跟随系统'], ['light', '浅色'], ['dark', '深色']];
   const THEME_SETTING = { key: 'appearanceTheme' };
   const SOURCES = [['default', '关闭'], ['image', '图片'], ['wallpaper', '壁纸'], ['glass', '毛玻璃']];
+  const EFFORTS = [['low', '轻度'], ['medium', '中'], ['high', '高'], ['xhigh', '极高'], ['max', 'Max'], ['ultra', 'Ultra']];
+  const CUSTOM_SELECT = CSS.supports('appearance: base-select') && CSS.supports('selector(::picker(select))');
+  const modelOrder = typeof RINGSIDE_MODEL_ORDER === 'undefined' ? [] : RINGSIDE_MODEL_ORDER;
   const LAYOUTS = [['cover', '铺满'], ['contain', '适应'], ['stretch', '拉伸'], ['center', '居中'], ['tile', '平铺']];
   const IMAGE_EDITS = { layout: 'cover', zoom: 100, x: 50, y: 30, crop: null, brightness: 100, contrast: 100, saturation: 100 };
   const CORNERS = ['nw', 'ne', 'sw', 'se'];
@@ -32,7 +35,13 @@ function installCodexRingsideBackground() {
     window[KEY].place();
     return;
   }
-  window[KEY]?.destroy?.();
+  if (window[KEY]) {
+    // Both modules keep a reference to the panel that was active at startup.
+    // Let the bootstrap rebind them when updating an open Codex window.
+    window.__ringsideAutoEffort?.destroy();
+    window.__ringsideTaskTabs?.destroy();
+    window[KEY].destroy?.();
+  }
 
   const root = document.documentElement;
   const element = (className, text, tag = 'div') => {
@@ -60,7 +69,92 @@ function installCodexRingsideBackground() {
   panel.id = 'codex-ringside-panel';
   panel.hidden = true;
   panel.setAttribute('role', 'dialog');
-  panel.setAttribute('aria-label', 'Codex 背景设置');
+  panel.setAttribute('aria-label', 'Ringside 设置');
+
+  const paths = {
+    rings: 'M20.7 7a10 10 0 1 1-5.1-4.3 M17 10a5.4 5.4 0 1 1-6.4-3.2 M12 12l8-9',
+    close: 'M6 6l12 12M18 6 6 18',
+    effort: 'M3 17a10 10 0 1 1 18 0M12 14l4.4-5.2M6.4 11.1l1 .5M10 7.8l.35 1M13.5 14a1.5 1.5 0 1 1-3 0 1.5 1.5 0 1 1 3 0Z',
+    models: 'm2 7.5 10-5 10 5-10 5zM2 12l10 5 10-5M2 16.5l10 5 10-5',
+    speed: 'M14 2 4 14h7l-1 8L20 10h-7z',
+    theme: 'M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18Zm0 0v18M15 7v10M18 10v4',
+    image: 'M5 3h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2V5q0-2 2-2ZM3 17l5-5 4 4 5-6 4 5M10 8a1.5 1.5 0 1 1-3 0 1.5 1.5 0 1 1 3 0Z',
+    tabs: 'M4 4h16q2 0 2 2v12q0 2-2 2H4q-2 0-2-2V6q0-2 2-2ZM2 14h20M9 14v6M15 14v6',
+    down: 'm6 9 6 6 6-6',
+    fast: 'm9 5 7 7-7 7',
+    ultrafast: 'm4 5 7 7-7 7m9-14 7 7-7 7'
+  };
+  function symbol(name) {
+    const ns = 'http://www.w3.org/2000/svg';
+    const icon = document.createElementNS(ns, 'svg');
+    icon.setAttribute('viewBox', '0 0 24 24');
+    icon.setAttribute('aria-hidden', 'true');
+    const path = document.createElementNS(ns, 'path');
+    path.setAttribute('d', paths[name]);
+    icon.append(path);
+    return icon;
+  }
+
+  function sectionTitle(text, icon) {
+    const title = element('ringside-panel-title', text);
+    title.prepend(symbol(icon));
+    return title;
+  }
+
+  const toolbar = element('ringside-toolbar');
+  const brand = element('ringside-brand', 'Ringside');
+  brand.prepend(symbol('rings'));
+  const close = button('ringside-close', null, () => closePanel({ returnFocus: true }));
+  close.setAttribute('aria-label', '关闭设置');
+  close.append(symbol('close'));
+  const tabs = element('ringside-segments');
+  tabs.setAttribute('role', 'tablist');
+  tabs.setAttribute('aria-label', '设置分类');
+  toolbar.append(brand, tabs, close);
+  const panelNotice = element('ringside-effort-hint ringside-status');
+  panelNotice.setAttribute('role', 'status');
+  panel.append(toolbar, panelNotice);
+
+  let lastPage;
+  const pages = new Map();
+  function addPage(id, label) {
+    const body = element('ringside-page');
+    const tab = button('ringside-segment', label, () => selectPage(id));
+    tab.id = 'ringside-tab-' + id;
+    body.id = 'ringside-page-' + id;
+    tab.setAttribute('role', 'tab');
+    tab.setAttribute('aria-controls', body.id);
+    body.setAttribute('role', 'tabpanel');
+    body.setAttribute('aria-labelledby', tab.id);
+    tabs.append(tab);
+    panel.append(body);
+    pages.set(id, { body, tab });
+    return body;
+  }
+  const effortSettings = addPage('new', '自动选择');
+  const appearance = addPage('appearance', '外观与布局');
+
+  function selectPage(id, remember = true) {
+    if (remember) lastPage = id;
+    for (const [name, { body, tab }] of pages) {
+      body.hidden = name !== id;
+      tab.setAttribute('aria-selected', String(!body.hidden));
+      tab.tabIndex = body.hidden ? -1 : 0;
+    }
+    positionPanel();
+  }
+  tabs.addEventListener('keydown', event => {
+    const keys = [...pages.keys()];
+    const index = keys.findIndex(key => pages.get(key).tab === event.target);
+    if (index < 0) return;
+    const next = { Home: 0, End: keys.length - 1, ArrowLeft: (index + keys.length - 1) % keys.length,
+      ArrowRight: (index + 1) % keys.length }[event.key];
+    if (!Number.isInteger(next)) return;
+    event.preventDefault();
+    selectPage(keys[next]);
+    pages.get(keys[next]).tab.focus();
+  });
+
 
   function segmented(label, options, onPick) {
     const group = element('ringside-segments');
@@ -91,7 +185,7 @@ function installCodexRingsideBackground() {
   const themes = segmented('外观模式', THEMES, chooseTheme);
   const themeControls = element('ringside-group');
   themeControls.hidden = true;
-  themeControls.append(element('ringside-panel-title', '外观'), themes.group);
+  themeControls.append(sectionTitle('外观模式', 'theme'), themes.group);
   const sources = segmented('背景来源', SOURCES, chooseSource);
   const layouts = segmented('图片布局', LAYOUTS, layout => adjust({ layout, zoom: 100 }));
 
@@ -142,7 +236,203 @@ function installCodexRingsideBackground() {
     ['active', '仅有任务时'], ['always', '项目常显'], ['off', '关闭标签栏']
   ], mode => setTaskTabs({ ...config.taskTabs, mode }));
   const taskSettings = element('ringside-group');
-  taskSettings.append(element('ringside-panel-title', '底部任务栏 · 项目分组'), taskModes.group);
+  taskSettings.append(sectionTitle('底部任务栏 · 项目分组', 'tabs'), taskModes.group);
+
+  function resetOptions(select, ...options) {
+    if (CUSTOM_SELECT) {
+      // Clip long model names in the closed control only. The option keeps the full name.
+      const trigger = element('', null, 'button');
+      trigger.type = 'button';
+      trigger.append(document.createElement('selectedcontent'));
+      options.unshift(trigger);
+    }
+    select.replaceChildren(...options);
+  }
+
+  function effortField(label, onChange, choices = []) {
+    const wrapper = element('ringside-choice', null, 'label');
+    const picker = element('ringside-picker', null, 'span');
+    const select = element('', null, 'select');
+    select.setAttribute('aria-label', label);
+    resetOptions(select, ...choices.map(([value, name]) => new Option(name, value)));
+    select.addEventListener('change', () => {
+      adjust(onChange(select.value));
+      flush();
+    });
+    picker.append(select, symbol('down'));
+    wrapper.append(element('ringside-caption', label, 'span'), picker);
+    return { wrapper, select };
+  }
+
+  function effortToggle(label, key, icon) {
+    const node = button('ringside-switch', label, () => {
+      adjust({ [key]: config[key] !== true });
+      flush();
+      if (config[key]) {
+        const section = node.parentElement;
+        const bottom = Math.min(section.getBoundingClientRect().bottom,
+          node.getBoundingClientRect().top + effortSettings.clientHeight - 12);
+        effortSettings.scrollTop += Math.max(0, bottom - effortSettings.getBoundingClientRect().bottom + 4);
+      }
+    });
+    node.prepend(symbol(icon));
+    node.append(element('ringside-knob', null, 'span'));
+    node.setAttribute('role', 'switch');
+    return node;
+  }
+
+  const effortSection = element('ringside-section');
+  const effortHint = element('ringside-effort-hint');
+  effortHint.id = 'ringside-effort-hint';
+  const effortSwitch = effortToggle('自动选择思考强度', 'autoEffort', 'effort');
+  const effortBounds = element('ringside-bounds');
+  const limits = element('ringside-pair');
+  const minimum = effortField('最低强度', effortMin => {
+    const crossed = minimum.select.selectedIndex > maximum.select.selectedIndex;
+    return crossed ? { effortMin, effortMax: effortMin } : { effortMin };
+  }, EFFORTS);
+  const maximum = effortField('最高强度', effortMax => {
+    const crossed = maximum.select.selectedIndex < minimum.select.selectedIndex;
+    return crossed ? { effortMax, effortMin: effortMax } : { effortMax };
+  }, EFFORTS);
+  limits.append(minimum.wrapper, maximum.wrapper);
+
+  // The two native pickers are also the keyboard controls for the scale.
+  const scale = element('ringside-scale');
+  let scaleDrag = null;
+  const levelNotes = ['简单修改', '日常开发', '复杂调试', '多阶段推理', '集中推导单个难题', '可交给多个子代理并行处理'];
+  const steps = EFFORTS.map(([value, label], index) => {
+    const step = button('ringside-step', label, () => {
+      const field = closestLimit(index);
+      if (field.value === value) return;
+      field.value = value;
+      field.dispatchEvent(new Event('change'));
+    });
+    step.tabIndex = -1;
+    scale.append(step);
+    return step;
+  });
+
+  function closestLimit(index) {
+    const low = minimum.select.selectedIndex, high = maximum.select.selectedIndex;
+    return index < (low + high) / 2 ? minimum.select : maximum.select;
+  }
+
+  function renderScale(enabled) {
+    const low = minimum.select.selectedIndex, high = maximum.select.selectedIndex;
+    for (const [index, step] of steps.entries()) {
+      step.disabled = !enabled;
+      step.toggleAttribute('data-in-range', index >= low && index <= high);
+      step.toggleAttribute('data-endpoint', index === low || index === high);
+      step.toggleAttribute('data-connected', index >= low && index < high);
+      const endpoint = closestLimit(index) === minimum.select ? '最低' : '最高';
+      step.title = levelNotes[index] + (enabled ? ' · 设为' + endpoint + '强度' : '');
+      step.setAttribute('aria-label', '将' + endpoint + '强度设为 ' + EFFORTS[index][1]);
+    }
+  }
+
+  // Preview drags locally. Save the entire interval only on release, even
+  // when the handles meet or one crosses the other.
+  scale.addEventListener('pointerdown', event => {
+    if (event.button !== 0 || !event.isPrimary || !config.autoEffort ||
+        !event.target.hasAttribute('data-endpoint')) return;
+    const fixed = steps.indexOf(event.target) === minimum.select.selectedIndex
+      ? maximum.select.selectedIndex : minimum.select.selectedIndex;
+    scale.setPointerCapture(event.pointerId);
+    scaleDrag = { id: event.pointerId, fixed };
+  });
+  scale.addEventListener('pointermove', event => {
+    if (scaleDrag?.id !== event.pointerId || !config.autoEffort) return;
+    const { left, width } = scale.getBoundingClientRect();
+    const index = clamp(Math.floor((event.clientX - left) / width * steps.length), 0, steps.length - 1);
+    minimum.select.selectedIndex = Math.min(index, scaleDrag.fixed);
+    maximum.select.selectedIndex = Math.max(index, scaleDrag.fixed);
+    renderScale(true);
+  });
+  scale.addEventListener('pointerup', event => {
+    if (scaleDrag?.id !== event.pointerId) return;
+    scaleDrag = null;
+    const { effortMin, effortMax } = getEffortSettings();
+    if (!config.autoEffort || (effortMin === minimum.select.value && effortMax === maximum.select.value)) return;
+    adjust({ effortMin: minimum.select.value, effortMax: maximum.select.value });
+    flush();
+  });
+  scale.addEventListener('lostpointercapture', event => {
+    if (scaleDrag?.id !== event.pointerId) return;
+    scaleDrag = null;
+    renderEffortSettings();
+  });
+
+  effortBounds.append(limits, scale);
+  const effortWarning = element('ringside-effort-hint');
+  effortWarning.id = 'ringside-effort-warning';
+  effortWarning.title = '使用当前 Codex 登录。提前发送或判断失败时使用本机规则。';
+  const judge = effortField('判断模型', effortJudge => ({ effortJudge }), [['', '本机规则']]);
+  judge.select.setAttribute('aria-describedby', effortWarning.id);
+  const effortStatus = element('ringside-effort-hint ringside-status');
+  effortStatus.setAttribute('role', 'status');
+  effortSection.append(effortSwitch, effortHint, effortBounds, judge.wrapper, effortWarning, effortStatus);
+
+  const modelSection = element('ringside-section');
+  const modelSwitch = effortToggle('跨模型自动选择', 'autoModel', 'models');
+  const modelOptions = element('ringside-group');
+  const modelFloor = effortField('最低模型', modelMin => {
+    const upper = modelOrder.indexOf(config.modelMax);
+    return upper >= 0 && modelOrder.indexOf(modelMin) > upper ? { modelMin, modelMax: modelMin } : { modelMin };
+  }, [['', '不限']]);
+  const modelCeiling = effortField('最高模型', modelMax => {
+    const upper = modelOrder.indexOf(modelMax);
+    return upper >= 0 && modelOrder.indexOf(config.modelMin) > upper ? { modelMax, modelMin: modelMax } : { modelMax };
+  }, [['', '不限']]);
+  const modelHint = element('ringside-sr',
+    '超出范围时，按 Ringside 顺序选择最接近的可用模型，保留原偏好。范围内没有可用模型时保留原设置。');
+  modelHint.id = 'ringside-model-hint';
+  for (const { select } of [modelFloor, modelCeiling]) select.setAttribute('aria-describedby', modelHint.id);
+  const modelFields = [
+    ['simpleModel', '简单任务', 'gpt-6-luna'],
+    ['regularModel', '常规任务', 'gpt-6.2-sol'],
+    ['complexModel', '复杂任务', 'gpt-6.3-astra']
+  ].map(([key, label, fallback]) => ({ key, label, fallback, ...effortField(label, id => ({ [key]: id })) }));
+  const modelPreview = element('ringside-effort-hint ringside-status');
+  modelPreview.setAttribute('aria-live', 'polite');
+  const modelBounds = element('ringside-pair');
+  modelBounds.append(modelFloor.wrapper, modelCeiling.wrapper);
+  const routes = element('ringside-routes');
+  for (const field of modelFields) {
+    const bars = element('ringside-bars', null, 'span');
+    bars.append(element('', null, 'i'), element('', null, 'i'), element('', null, 'i'));
+    field.wrapper.prepend(bars);
+    routes.append(field.wrapper);
+  }
+  modelOptions.append(modelBounds, modelHint, routes, modelPreview);
+  modelSection.append(modelSwitch, modelOptions);
+
+  const speedSection = element('ringside-section');
+  const speedSwitch = effortToggle('自动选择速度', 'autoSpeed', 'speed');
+  const speedOptions = element('ringside-group');
+  const speedHint = element('ringside-effort-hint', '简单任务使用标准速度。加速可能消耗更多额度。');
+  speedHint.title = '常规任务优先 Fast，复杂任务优先 Ultra Fast。仅使用已允许的速度，不可用时逐级回退。';
+  speedHint.id = 'ringside-speed-hint';
+  const speedChoices = element('ringside-pair');
+  const speedChecks = [['allowFast', 'Fast', '常规任务优先'], ['allowUltrafast', 'Ultra Fast', '复杂任务优先']].map(([key, label, detail]) => {
+    const wrapper = element('ringside-check', null, 'label');
+    const input = element('', null, 'input');
+    input.type = 'checkbox';
+    input.setAttribute('aria-describedby', speedHint.id);
+    input.addEventListener('change', () => {
+      adjust({ [key]: input.checked });
+      flush();
+    });
+    input.setAttribute('aria-label', '允许 ' + label);
+    const caption = element('', label, 'span');
+    caption.append(element('', detail, 'small'));
+    wrapper.append(symbol(key === 'allowFast' ? 'fast' : 'ultrafast'), caption, input);
+    speedChoices.append(wrapper);
+    return { input, key };
+  });
+  speedOptions.append(speedHint, speedChoices);
+  speedSection.append(speedSwitch, speedOptions);
+  effortSettings.append(effortSection, modelSection, speedSection);
 
   const hint = element('ringside-hint');
   const fileInput = element('', null, 'input');
@@ -150,12 +440,12 @@ function installCodexRingsideBackground() {
   fileInput.accept = 'image/*';
   fileInput.hidden = true;
   const pickMissingImage = button('ringside-action', '选择图片', () => fileInput.click());
-  panel.append(themeControls, element('ringside-panel-title', '背景'), sources.group,
-    pickMissingImage, imageControls, effectControls, hint, taskSettings, fileInput);
+  const backgrounds = element('ringside-group');
+  backgrounds.append(sectionTitle('背景', 'image'), sources.group, pickMissingImage, imageControls, effectControls, hint);
+  appearance.append(themeControls, backgrounds, taskSettings, fileInput);
 
   const style = element('', null, 'style');
   style.id = 'codex-ringside-background-style';
-  const panelDark = 'background: var(--color-surface-elevated-secondary, #2c2e2c); color: var(--color-text-primary, #edf0ed);';
   style.textContent = `
     html[${ATTRIBUTE}], html[${ATTRIBUTE}] body { background: transparent !important; }
     html[${ATTRIBUTE}] [data-app-shell-page-surface] { background-image: none !important; }
@@ -184,30 +474,7 @@ function installCodexRingsideBackground() {
     #codex-ringside-backdrop[${OPAQUE}] .ringside-backdrop-base { opacity: 1 !important; }
     #codex-ringside-backdrop .ringside-backdrop-image { position: absolute; }
     html[${ATTRIBUTE}="glass"] #codex-ringside-backdrop:not([${OPAQUE}]) .ringside-backdrop-image { display: none; }
-    #codex-ringside-panel {
-      box-sizing: border-box; position: fixed; z-index: 2147483000; width: 320px; max-height: calc(100vh - 16px); overflow-y: auto; padding: 14px;
-      display: flex; flex-direction: column; gap: 10px;
-      border: 1px solid color-mix(in srgb, currentColor 12%, transparent); border-radius: 12px;
-      background: var(--color-surface-elevated-secondary, #f8f8f7); color: var(--color-text-primary, #303630);
-      box-shadow: 0 6px 24px #0003; -webkit-app-region: no-drag; user-select: none;
-      font: 12px/1.5 -apple-system, BlinkMacSystemFont, sans-serif;
-    }
-    html.dark #codex-ringside-panel, html[data-theme="dark"] #codex-ringside-panel { ${panelDark} }
-    @media (prefers-color-scheme: dark) {
-      html:not(.light):not([data-theme="light"]) #codex-ringside-panel { ${panelDark} }
-    }
-    #codex-ringside-panel[data-task-settings] {
-      left: auto !important; top: auto !important; right: 8px; bottom: 46px;
-      max-width: calc(100vw - 16px); max-height: calc(100vh - 54px);
-    }
-    #codex-ringside-panel .ringside-panel-title { font-weight: 600; }
-    #codex-ringside-panel .ringside-group { display: flex; flex-direction: column; gap: 8px; }
-    #codex-ringside-panel button { font: inherit; color: inherit; cursor: pointer; }
-    #codex-ringside-panel .ringside-segments {
-      display: flex; gap: 2px; padding: 2px; border-radius: 8px; background: color-mix(in srgb, currentColor 8%, transparent);
-    }
-    #codex-ringside-panel .ringside-segment { flex: 1; padding: 4px 0; border: 0; border-radius: 6px; background: transparent; white-space: nowrap; }
-    #codex-ringside-panel .ringside-segment[aria-checked="true"] { background: var(--color-surface, #fff); font-weight: 600; box-shadow: 0 1px 2px #0002; }
+    ${ringsidePanelStyle()}
     #codex-ringside-panel .ringside-frame {
       position: relative; flex: 0 0 auto; align-self: center; overflow: hidden; border-radius: 8px; cursor: grab; touch-action: none;
       background: color-mix(in srgb, currentColor 8%, transparent);
@@ -220,24 +487,13 @@ function installCodexRingsideBackground() {
     #codex-ringside-panel .ringside-crop-ne { right: -5px; top: -5px; cursor: nesw-resize; }
     #codex-ringside-panel .ringside-crop-sw { left: -5px; bottom: -5px; cursor: nesw-resize; }
     #codex-ringside-panel .ringside-crop-se { right: -5px; bottom: -5px; cursor: nwse-resize; }
-    #codex-ringside-panel .ringside-field { display: flex; align-items: center; gap: 8px; }
-    #codex-ringside-panel .ringside-field-label { flex: 0 0 38px; opacity: .68; }
-    #codex-ringside-panel .ringside-field input { flex: 1; min-width: 0; margin: 0; accent-color: currentColor; }
-    #codex-ringside-panel .ringside-field-value { flex: 0 0 38px; text-align: right; font-variant-numeric: tabular-nums; }
-    #codex-ringside-panel .ringside-actions { display: flex; gap: 6px; }
-    #codex-ringside-panel .ringside-action {
-      flex: 1; padding: 4px 6px; border: 1px solid color-mix(in srgb, currentColor 16%, transparent);
-      border-radius: 6px; background: transparent; white-space: nowrap;
-    }
-    #codex-ringside-panel .ringside-action-primary { background: var(--color-surface, #fff); border-color: currentColor; font-weight: 600; }
-    #codex-ringside-panel .ringside-tone { display: flex; flex-direction: column; }
-    #codex-ringside-panel .ringside-tone-title { cursor: pointer; opacity: .68; }
-    #codex-ringside-panel .ringside-tone .ringside-field { margin-top: 6px; }
-    #codex-ringside-panel button:focus-visible, #codex-ringside-panel input:focus-visible { outline: 1px solid currentColor; outline-offset: 1px; }
-    #codex-ringside-panel .ringside-hint { opacity: .68; font-size: 11px; }
   `;
 
   let config = { source: 'default', image: null, transparency: 45, blur: 0, ...IMAGE_EDITS };
+  let effortModels = new Map();
+  let judgeModels = new Set();
+  let effortMessage = '';
+  let activeJudge = '';
   let payload = null;
   let notice = null;
   let unreadNotice = false;
@@ -425,7 +681,6 @@ function installCodexRingsideBackground() {
   }
 
   function hintText() {
-    if (notice) return notice;
     if (loading) return '正在切换图片…';
     if (payload?.error) return payload.error;
     if (config.source !== 'glass' && config.source !== 'default' && config.transparency >= INVISIBLE_TRANSPARENCY) {
@@ -467,14 +722,162 @@ function installCodexRingsideBackground() {
       + ` filter: ${filters(config.blur * ratio)};`;
   }
 
+  function getEffortSettings() {
+    const { effortMin = 'low', effortMax = 'xhigh', effortJudge = '', modelMin = '', modelMax = '' } = config;
+    const prefs = { effortMin, effortMax, effortJudge, modelMin, modelMax,
+      autoModel: config.autoModel === true, autoSpeed: config.autoSpeed === true };
+    for (const { key, fallback } of modelFields) prefs[key] = config[key] ?? fallback;
+    for (const { key } of speedChecks) prefs[key] = config[key] === true;
+    return prefs;
+  }
+
+  function renderJudgeOptions() {
+    resetOptions(judge.select, new Option('本机规则', ''));
+    if (!judgeModels.size) return;
+
+    const group = document.createElement('optgroup');
+    group.label = '提交前发送草稿，消耗额外额度';
+    if (CUSTOM_SELECT) group.append(element('', group.label, 'legend'));
+    const recommended = 'gpt-6-luna';
+    if (judgeModels.has(recommended)) {
+      const option = new Option(CUSTOM_SELECT ? 'GPT-6 Luna' : 'GPT-6 Luna（推荐）', recommended);
+      option.dataset.recommended = '';
+      option.setAttribute('aria-label', 'GPT-6 Luna（推荐）');
+      group.append(option);
+    }
+    for (const id of judgeModels) {
+      if (id !== recommended) group.append(new Option(effortModels.get(id), id));
+    }
+    judge.select.append(group);
+  }
+
+  function setEffortModels(models) {
+    const next = new Map();
+    const judges = new Set();
+    for (const item of Array.isArray(models) ? models : []) {
+      if (typeof item?.id !== 'string' || !/^gpt-[A-Za-z0-9][A-Za-z0-9._-]{0,123}$/.test(item.id) ||
+          /cyber|daybreak/i.test(item.id)) continue;
+      const name = typeof item.label === 'string' ? item.label.trim() : '';
+      next.set(item.id, name || item.id);
+      if (item.canJudge !== false) judges.add(item.id);
+      else judges.delete(item.id);
+    }
+    if (next.size === effortModels.size && [...next].every(([id, label]) =>
+      effortModels.get(id) === label && judgeModels.has(id) === judges.has(id))) return;
+    if (judges.has(activeJudge) !== judgeModels.has(activeJudge)) {
+      // Discard draft work on logout, even if the next account offers the same model.
+      if (!judges.has(activeJudge)) window.__ringsideAutoEffort?.resetJudgments();
+      effortMessage = '';
+    }
+    effortModels = next;
+    judgeModels = judges;
+    renderJudgeOptions();
+    for (const { select } of [modelFloor, modelCeiling]) {
+      resetOptions(select, new Option('不限', ''));
+      for (const id of modelOrder) {
+        if (next.has(id)) select.add(new Option(next.get(id), id));
+      }
+    }
+    for (const { select } of modelFields) {
+      resetOptions(select);
+      for (const [id, label] of next) select.add(new Option(label, id));
+    }
+    if (!panel.hidden) renderPanel();
+  }
+
+  function showModel(select, id) {
+    const missing = id && !(select === judge.select ? judgeModels : effortModels).has(id);
+    const placeholder = select.querySelector('option:disabled');
+    if (placeholder && placeholder.value !== id) placeholder.remove();
+    if (missing && placeholder?.value !== id) {
+      const option = new Option(id + '（暂不可用）', id);
+      option.disabled = true;
+      option.hidden = true;
+      select.add(option);
+    }
+    select.value = id;
+    return missing;
+  }
+
+  function renderModelOptions(prefs) {
+    const { modelMin, modelMax } = prefs;
+    showModel(modelFloor.select, modelMin);
+    showModel(modelCeiling.select, modelMax);
+    // Mirror the same ordered candidates as the picker without rewriting any preference.
+    const changes = new Map();
+    for (const { key, label, select } of modelFields) {
+      const preferred = prefs[key];
+      showModel(select, preferred);
+      const candidates = typeof ringsideModelCandidates === 'function'
+        ? ringsideModelCandidates(preferred, modelMin, modelMax) : [preferred];
+      const target = candidates.find(id => effortModels.has(id));
+      if (target === preferred) continue;
+      if (!changes.has(target)) changes.set(target, []);
+      changes.get(target).push(label);
+    }
+    const preview = [...changes].map(([id, labels]) =>
+      labels.join('、') + (id ? '预计使用 ' + effortModels.get(id) : '保留当前模型') + '。').join('');
+    modelPreview.hidden = !preview;
+    if (modelPreview.textContent !== preview) modelPreview.textContent = preview;
+  }
+
+  function renderEffortSettings() {
+    const enabled = config.autoEffort === true;
+    const prefs = getEffortSettings();
+    const { effortMin, effortMax, effortJudge, autoModel, autoSpeed } = prefs;
+    effortSwitch.setAttribute('aria-checked', String(enabled));
+    minimum.select.disabled = maximum.select.disabled = !enabled;
+    judge.wrapper.hidden = !enabled;
+    let hint = '只判断首次提问，手动选择优先。';
+    if (enabled) {
+      if (effortMax === 'ultra') hint += 'Ultra 可调用子代理并行处理。';
+      else if (effortMax === 'max') hint += 'Max 适合深入解决单个难题。';
+    } else if (autoSpeed && (prefs.allowFast || prefs.allowUltrafast)) {
+      hint += '重新开启会恢复' + (autoModel ? '跨模型选择和' : '') + '加速，可能消耗更多额度。';
+    } else if (autoModel) hint += '重新开启会恢复跨模型选择。';
+    else hint += '开启后还可按难度选择模型和速度。';
+    if (effortHint.textContent !== hint) effortHint.textContent = hint;
+    // Remind users about a saved model before they re-enable the switch.
+    effortWarning.hidden = !enabled && !effortJudge;
+    const savedModel = !enabled && effortJudge;
+    effortSwitch.setAttribute('aria-describedby', savedModel ? effortHint.id + ' ' + effortWarning.id : effortHint.id);
+    const warning = savedModel
+      ? '开启后，提交前会将草稿发给 ' + (effortModels.get(effortJudge) || effortJudge) + '，消耗额外额度。'
+      : effortJudge ? '提交前会向判断模型发送首条草稿，消耗额外额度。'
+        : '选用模型会在提交前发送首条草稿，消耗额外额度。';
+    if (effortWarning.textContent !== warning) effortWarning.textContent = warning;
+    if (!enabled) scaleDrag = null;
+    if (!scaleDrag) {
+      minimum.select.value = effortMin;
+      maximum.select.value = effortMax;
+    }
+    renderScale(enabled);
+    const missing = showModel(judge.select, effortJudge);
+    const fallback = missing ? '所选模型暂不可用，使用本机规则。' : !judgeModels.size ? '暂未获取到可用的判断模型。' : '';
+    const message = (effortJudge && effortMessage) || fallback;
+    effortStatus.hidden = !enabled || !message;
+    if (effortStatus.textContent !== message) effortStatus.textContent = message;
+
+    modelSection.hidden = speedSection.hidden = !enabled;
+    modelSwitch.setAttribute('aria-checked', String(autoModel));
+    speedSwitch.setAttribute('aria-checked', String(autoSpeed));
+    modelOptions.hidden = !enabled || !autoModel;
+    speedOptions.hidden = !enabled || !autoSpeed;
+    if (!modelOptions.hidden) renderModelOptions(prefs);
+    for (const { input, key } of speedChecks) input.checked = prefs[key];
+  }
+
   function renderPanel() {
     const { source } = config;
+    panelNotice.hidden = !notice;
+    if (panelNotice.textContent !== (notice ?? '')) panelNotice.textContent = notice ?? '';
     themeControls.hidden = theme === null;
     for (const [name, node] of themes.buttons) node.setAttribute('aria-checked', String(name === theme));
     for (const [name, node] of sources.buttons) node.setAttribute('aria-checked', String(name === source));
     for (const [mode, node] of taskModes.buttons) {
       node.setAttribute('aria-checked', String(mode === (config.taskTabs?.mode ?? 'active')));
     }
+    renderEffortSettings();
     const imageReady = hasImage();
     pickMissingImage.hidden = source !== 'image' || imageReady;
     imageControls.hidden = !imageReady;
@@ -505,6 +908,10 @@ function installCodexRingsideBackground() {
 
   function render() {
     window.__ringsideTaskTabs?.configure(config.taskTabs);
+    const nextJudge = config.autoEffort === true ? config.effortJudge ?? '' : '';
+    if (activeJudge !== nextJudge) effortMessage = '';
+    activeJudge = nextJudge;
+    window.__ringsideAutoEffort?.configure(config.autoEffort === true, getEffortSettings());
     renderBackdrop();
     if (!panel.hidden) renderPanel();
   }
@@ -525,6 +932,7 @@ function installCodexRingsideBackground() {
 
   function post(changes) {
     notice = null;
+    panelNotice.hidden = true;
     unreadNotice = false;
     if (typeof window.__codexRingsideSend !== 'function') {
       notify('后台任务未连接');
@@ -784,10 +1192,11 @@ function installCodexRingsideBackground() {
 
   function closePanel({ returnFocus = false } = {}) {
     if (panel.hidden) return;
+    scaleDrag = null;
     flush();
     setCropping(false);
-    panel.hidden = true;
     if (returnFocus) anchor?.focus();
+    panel.hidden = true;
   }
 
   function openPanel(target, section) {
@@ -795,10 +1204,14 @@ function installCodexRingsideBackground() {
     anchor = target;
     if (!unreadNotice) notice = null;
     unreadNotice = false;
+    const page = section ? 'appearance' : lastPage ?? (config.autoEffort ? 'new' : 'appearance');
+    selectPage(page, false);
     panel.hidden = false;
+    pages.get(page).body.scrollTop = 0;
     renderPanel();
     refreshTheme();
-    sources.buttons.get(config.source)?.focus();
+    const first = page === 'new' ? effortSwitch : sources.buttons.get(config.source);
+    first?.focus({ preventScroll: true });
   }
 
   function place() {
@@ -815,7 +1228,9 @@ function installCodexRingsideBackground() {
   };
   const onKeyDown = event => {
     if (event.key !== 'Escape' || panel.hidden) return;
-    if (cropping) setCropping(false);
+    // The open native picker handles the first Escape and restores focus.
+    if (CUSTOM_SELECT && panel.querySelector('select:open')) return;
+    if (cropping && !appearance.hidden) setCropping(false);
     else closePanel({ returnFocus: true });
   };
   const onResize = () => {
@@ -863,6 +1278,14 @@ function installCodexRingsideBackground() {
     notify,
     getTaskTabs: () => config.taskTabs,
     setTaskTabs,
+    getAutoEffort: () => config.autoEffort === true,
+    getEffortSettings,
+    setEffortModels,
+    hasEffortModel: id => judgeModels.has(id),
+    setEffortStatus(text) {
+      effortMessage = activeJudge && typeof text === 'string' ? text : '';
+      if (!panel.hidden) renderPanel();
+    },
     togglePanel(target, section) {
       if (!panel.hidden) return closePanel({ returnFocus: true });
       openPanel(target, section);
@@ -881,7 +1304,8 @@ function installCodexRingsideBackground() {
     apply(next) {
       loading = false;
       payload = next;
-      if (!pending) config = next.config;
+      // Keep unsent slider edits without losing a setting changed in another window.
+      config = pending ? { ...next.config, ...pending } : next.config;
       const used = new Set([next.image, ...next.screens.map(screen => screen.image)]);
       for (const [id, { url }] of images) {
         if (used.has(id)) continue;

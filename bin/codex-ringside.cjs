@@ -39,7 +39,7 @@ async function removeCard() {
     await Promise.all(targets.map(async target => {
       const session = new CdpSession(target);
       await session.connect();
-      await session.evaluate('window.__ringsideTaskTabs?.destroy(); window.__codexRingsideCard?.destroy(); window.__codexRingsideBackground?.destroy(); window.__codexPlusCard?.destroy(); window.__codexPlusBackground?.destroy()');
+      await session.evaluate('window.__ringsideAutoEffort?.destroy(); window.__ringsideTaskTabs?.destroy(); window.__codexRingsideCard?.destroy(); window.__codexRingsideBackground?.destroy(); window.__codexPlusCard?.destroy(); window.__codexPlusBackground?.destroy()');
       session.close();
     }));
   } catch {
@@ -90,7 +90,7 @@ async function status() {
     settings: readJson(settingsFile),
     update: fs.existsSync(settingsFile) ? updater.updateStatus(installDir) : null,
     background: new BackgroundStore({ root: installDir }).config,
-    startup: state && { event: state.event, reason: state.reason, ageMs: state.ageMs,
+    startup: state && { event: state.event, reason: state.reason, desktopUpdate: state.desktopUpdate, shown: state.shown, ageMs: state.ageMs,
       inputIdleMs: state.inputIdleMs, updatedAt: new Date(state.updatedAt).toISOString() },
     listenAddresses: listeners(),
     cdp: await cardStatus()

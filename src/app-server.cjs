@@ -4,7 +4,7 @@ const { spawn } = require('node:child_process');
 const readline = require('node:readline');
 const { mergeResponse } = require('./limits.cjs');
 
-// Minimal JSON-RPC client for `codex app-server` over stdio. Only ever asks for rate limits.
+// Minimal JSON-RPC client for rate limits and optional model discovery over stdio.
 class AppServerClient extends EventEmitter {
   constructor({ command, args = ['app-server'], version = '0', requestTimeoutMs = 15000 }) {
     super();

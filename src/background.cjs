@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
+const { RINGSIDE_MODEL_ORDER } = require('./model-order.js');
 
 const run = promisify(execFile);
 
@@ -33,7 +34,12 @@ const NUMBERS = {
 // Everything that only makes sense for one picture, and so starts over with a new one.
 // y sits above centre: a tall photo in a wide window keeps its subject, usually in the upper part.
 const IMAGE_EDITS = { layout: 'cover', zoom: 100, x: 50, y: 30, crop: null, brightness: 100, contrast: 100, saturation: 100 };
-const CONFIG_KEYS = ['taskTabs', 'source', 'image', 'transparency', 'blur', ...Object.keys(IMAGE_EDITS)];
+const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
+const EXECUTION_FLAGS = ['autoModel', 'autoSpeed', 'allowFast', 'allowUltrafast'];
+const EXECUTION_MODELS = ['simpleModel', 'regularModel', 'complexModel'];
+const CONFIG_KEYS = ['taskTabs', 'autoEffort', 'effortMin', 'effortMax', 'effortJudge',
+  ...EXECUTION_FLAGS, ...EXECUTION_MODELS, 'modelMin', 'modelMax',
+  'source', 'image', 'transparency', 'blur', ...Object.keys(IMAGE_EDITS)];
 
 const text = value => (typeof value === 'string' && value ? value : null);
 
@@ -63,7 +69,46 @@ function normalizeTaskTabs(value) {
   return { taskTabs: { mode: value.mode, pinned } };
 }
 
-function normalizeBackground(raw) {
+function normalizeEffort(raw, changes) {
+  // Keep untouched installs on the original preset. Only explicit opt-in enables the feature.
+  if (typeof raw?.autoEffort !== 'boolean' && raw?.effortMin == null && raw?.effortMax == null && raw?.effortJudge == null) return {};
+  let effortMin = EFFORTS.includes(raw.effortMin) ? raw.effortMin : 'low';
+  let effortMax = EFFORTS.includes(raw.effortMax) ? raw.effortMax : 'xhigh';
+  if (EFFORTS.indexOf(effortMin) > EFFORTS.indexOf(effortMax)) {
+    // Honor the edited bound. For an inconsistent saved pair, respect the cap.
+    if (changes.effortMin !== undefined && changes.effortMax === undefined) effortMax = effortMin;
+    else effortMin = effortMax;
+  }
+  const effortJudge = typeof raw.effortJudge === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(raw.effortJudge)
+    ? raw.effortJudge : '';
+  return { autoEffort: raw.autoEffort === true, effortMin, effortMax, effortJudge };
+}
+
+// Keep model and speed preferences independent. Older installs have neither.
+function normalizeExecution(raw, changes) {
+  const saved = {};
+  for (const key of EXECUTION_FLAGS) {
+    if (typeof raw?.[key] === 'boolean') saved[key] = raw[key];
+  }
+  for (const key of EXECUTION_MODELS) {
+    const id = raw?.[key];
+    if (typeof id === 'string' && /^gpt-[A-Za-z0-9][A-Za-z0-9._-]{0,123}$/.test(id) &&
+        !/cyber|daybreak/i.test(id)) saved[key] = id;
+  }
+  // An empty selection clears just that bound. Keep the three preferences
+  // unchanged so widening the interval restores the original choices.
+  const min = RINGSIDE_MODEL_ORDER.indexOf(raw?.modelMin);
+  const max = RINGSIDE_MODEL_ORDER.indexOf(raw?.modelMax);
+  if (min >= 0) saved.modelMin = raw.modelMin;
+  if (max >= 0) saved.modelMax = raw.modelMax;
+  if (max >= 0 && min > max) {
+    if (changes.modelMin !== undefined && changes.modelMax === undefined) saved.modelMax = saved.modelMin;
+    else saved.modelMin = saved.modelMax;
+  }
+  return saved;
+}
+
+function normalizeBackground(raw, changes = raw) {
   const image = text(raw?.image);
   const known = SOURCES.includes(raw?.source) && (raw.source !== 'image' || image);
   const numbers = Object.fromEntries(Object.entries(NUMBERS).map(([key, [min, max, fallback]]) => {
@@ -72,6 +117,8 @@ function normalizeBackground(raw) {
   }));
   return {
     ...normalizeTaskTabs(raw?.taskTabs),
+    ...normalizeEffort(raw, changes),
+    ...normalizeExecution(raw, changes),
     source: known ? raw.source : 'default',
     image,
     ...numbers,
@@ -193,7 +240,7 @@ class BackgroundStore {
     // The CLI and the agent can both write while an image is being prepared.
     const previous = this.read();
     const newImage = allowed.image && allowed.image !== previous.image;
-    const config = normalizeBackground({ ...previous, ...(newImage ? IMAGE_EDITS : {}), ...allowed });
+    const config = normalizeBackground({ ...previous, ...(newImage ? IMAGE_EDITS : {}), ...allowed }, allowed);
     if (allowed.source === 'image' && !config.image) throw new Error('请先选择图片');
     // A picture someone just chose has to show up, whatever the slider was left at.
     const newSource = PICTURE_SOURCES.has(allowed.source) && allowed.source !== previous.source;

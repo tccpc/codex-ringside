@@ -4,6 +4,7 @@ const path = require('node:path');
 const { AppServerClient } = require('./app-server.cjs');
 const { BackgroundStore, createPanelReceiver, readScreens } = require('./background.cjs');
 const { CDP_PORT, RendererInjector } = require('./cdp.cjs');
+const { createEffortService } = require('./effort-service.cjs');
 const { formatUsage, unavailable } = require('./limits.cjs');
 const { authFile, resolveCodexBin } = require('./resolve.cjs');
 const { createUsageReader } = require('./usage.cjs');
@@ -44,6 +45,11 @@ async function runAgent({ appPath, root, signal }) {
   const injector = new RendererInjector({ port: CDP_PORT });
   injector.currentValue = { rings: [], message: '正在读取 Codex 剩余额度' };
   const background = new BackgroundStore({ root, readScreens: () => readScreens(root, appPath) });
+  const effort = createEffortService({
+    config: () => seenAuth === authStamp() ? background.config : {},
+    publish: models => injector.setEffortModels(models)
+  });
+  injector.effortService = effort;
   const handlePanelMessage = createPanelHandler(background);
   let backgroundWork = Promise.resolve();
   let client = null;
@@ -55,6 +61,7 @@ async function runAgent({ appPath, root, signal }) {
   let ticking = false;
 
   const dropClient = () => {
+    effort.reset();
     const old = client;
     client = null;
     injector.onReadUsage = null;
@@ -102,10 +109,14 @@ async function runAgent({ appPath, root, signal }) {
     current.on('rate-limits', data => {
       if (client !== current) return;
       if (!readDetails || data?.accountId !== accountId) {
-        if (readDetails) showUnavailable();
+        if (readDetails) {
+          effort.reset();
+          showUnavailable();
+        }
         accountId = data?.accountId;
         readDetails = createUsageReader(path.dirname(authFile()));
       }
+      effort.sync(current);
       injector.update({ ...formatUsage(data), updatedAt: Date.now(), stale: false }).catch(() => {});
     });
     current.on('server-exit', () => {
@@ -143,7 +154,11 @@ async function runAgent({ appPath, root, signal }) {
   function queueBackground(job) {
     backgroundWork = backgroundWork
       .then(job)
-      .then(next => next && injector.setBackground(next))
+      .then(next => {
+        if (!next) return;
+        if (client?.rateLimits) effort.sync(client);
+        return injector.setBackground(next);
+      })
       .catch(error => log(`background: ${error.message}`));
   }
 

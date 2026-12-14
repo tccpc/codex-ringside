@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.6.0 (2026-12-13)
+
+### 为新任务自动选择思考强度、模型和速度
+
+- 点击侧栏额度圆环，进入「自动选择」。开启后，Ringside 会根据新任务的首条草稿选择思考强度。你可以限制强度范围，也可以分别开启跨模型选择和自动选速。手动选择会保留，追问不会重新选档。
+- 自动选择默认关闭。开启后默认使用本机规则，草稿留在当前窗口。**如果选择判断模型，插件会在你提交前通过 Codex CLI 发送最多 4096 个字符的草稿，消耗额外额度。** 模型不可用或超时时沿用本机判断。
+- 背景和底部任务栏设置移到了「外观与布局」。Codex 更新后在后台自动重开时，Ringside 现在可以在后台恢复插件，不会主动将窗口切到前台。
+
+### Automatic reasoning effort, model and speed for new tasks
+
+- Click the sidebar rings and open 自动选择 to choose reasoning effort from the first draft of a new task. Set an effort range and optionally enable model and speed selection independently. Manual choices stick as you edit, and follow-ups keep their settings.
+- Automatic selection is off by default. Once enabled, local rules keep the draft in the current window. **Choosing a judge model sends up to 4,096 characters of the draft through the Codex CLI before you submit and uses extra quota.** If the model is unavailable or times out, the local choice stands.
+- Background and task bar settings now live under 外观与布局. When Codex reopens in the background after a desktop update, Ringside can restore the add-on without bringing the window to the front.
+
 ## 0.5.1 (2026-12-12)
 
 ### Fast 和 Ultrafast 费用估算

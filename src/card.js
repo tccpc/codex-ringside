@@ -1,6 +1,6 @@
 // Runs inside the Codex renderer. cdp.cjs supplies the optional usage view.
 function installCodexRingsideCard(createUsageView) {
-  const VERSION = 22;
+  const VERSION = 23;
   const KEY = '__codexRingsideCard';
   const STALE_AFTER_MS = 150000;
   const TICKS = 30;
@@ -233,7 +233,7 @@ function installCodexRingsideCard(createUsageView) {
   const settingsButton = document.createElement('button');
   settingsButton.type = 'button';
   settingsButton.append(icon('image'), '背景设置');
-  settingsButton.addEventListener('click', togglePanel);
+  settingsButton.addEventListener('click', () => togglePanel('appearance'));
   const usageButton = document.createElement('button');
   usageButton.type = 'button';
   usageButton.append(icon('menu'), '用量菜单');
@@ -384,9 +384,9 @@ function installCodexRingsideCard(createUsageView) {
   const freshnessTimer = setInterval(expire, 1000);
 
   const panelOpen = () => document.getElementById('codex-ringside-panel')?.hidden === false;
-  function togglePanel() {
+  function togglePanel(section) {
     hideTooltip();
-    window.__codexRingsideBackground?.togglePanel(nativeTrigger ?? card);
+    window.__codexRingsideBackground?.togglePanel(nativeTrigger ?? card, section);
   }
 
   function openUsageMenu() {
@@ -410,8 +410,15 @@ function installCodexRingsideCard(createUsageView) {
 
   function positionTooltip() {
     const rect = (nativeTrigger ?? card).getBoundingClientRect();
-    tooltip.style.left = `${Math.max(8, Math.min(rect.right + 12, innerWidth - tooltip.offsetWidth - 8))}px`;
-    const top = rect.top + rect.height / 2 - tooltip.offsetHeight / 2;
+    const left = Math.max(8, Math.min(rect.right + 12, innerWidth - tooltip.offsetWidth - 8));
+    tooltip.style.left = `${left}px`;
+    // On narrow windows the tooltip must leave the settings trigger clickable.
+    const stacked = left < rect.right && left + tooltip.offsetWidth > rect.left;
+    const above = rect.top > innerHeight - rect.bottom;
+    const available = above ? rect.top : innerHeight - rect.bottom;
+    tooltip.style.maxHeight = stacked ? `${Math.max(0, available - 16)}px` : '';
+    const top = stacked ? (above ? rect.top - tooltip.offsetHeight - 8 : rect.bottom + 8)
+      : rect.top + rect.height / 2 - tooltip.offsetHeight / 2;
     tooltip.style.top = `${Math.max(8, Math.min(top, innerHeight - tooltip.offsetHeight - 8))}px`;
   }
   function hideTooltip() {
@@ -468,7 +475,11 @@ function installCodexRingsideCard(createUsageView) {
   const onPointerDown = event => {
     // Radix opens before click. Stop the left pointerdown as well as the click so
     // the original menu cannot steal focus or cover the background settings.
-    if (event.button === 0 && interceptBackground(event)) eventTarget?.focus();
+    if (event.button === 0 && interceptBackground(event)) {
+      suppressFocusTooltip = true;
+      eventTarget?.focus();
+      suppressFocusTooltip = false;
+    }
   };
   const onClick = event => {
     if (interceptBackground(event)) togglePanel();

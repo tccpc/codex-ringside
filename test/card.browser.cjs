@@ -914,6 +914,25 @@ const effortCalls = () => page.evaluate(() => window.nativeDraft.calls);
 const awaitEffort = value => page.waitForFunction(effort =>
   window.nativeDraft.button.dataset.selectedReasoningEffort === effort, value);
 
+// Newer clients cache the same selection object several times. The draft
+// context still carries the conversation ID, but no longer wraps the API.
+async function useDirectSelection(thread = false) {
+  await page.evaluate(thread => {
+    const { owner, selection } = window.nativeDraft;
+    const data = owner.updateQueue.memoCache.data;
+    data[0] = [selection, { conversationId: null, isNewThreadDraft: !thread }];
+    data.push([selection, selection]);
+  }, thread);
+}
+
+test('automatic effort uses the directly cached selection only for the active draft', async () => {
+  const editor = await mountDraft();
+  await useDirectSelection();
+  await editor.fill('排查崩溃');
+  await awaitEffort('high');
+  assert.deepEqual(await effortCalls(), [['test-model', 'high', { persistAsDefault: false }]]);
+});
+
 test('automatic effort is opt-in, stays in the draft and respects subsequent manual choices', async () => {
   const editor = await mountDraft(false);
   await page.evaluate(() => {
@@ -1857,6 +1876,33 @@ async function layoutQuickPicker(thread = false) {
   }, thread);
   await moreModels().waitFor();
 }
+
+test('quick picker accepts repeated direct references and rejects stale or ambiguous selections', async () => {
+  await mountDraft(false, models);
+  await useDirectSelection(true);
+  await layoutQuickPicker(true);
+  const level = quickBar().locator('.level[data-effort=high]');
+  await level.evaluate(node => {
+    const { owner, selection } = window.nativeDraft;
+    const data = owner.updateQueue.memoCache.data;
+    const context = data[0][1];
+    context.conversationId = 'other';
+    node.click();
+    context.conversationId = 'thread-a';
+    data.push([{ conversationId: 'other', modelSelection: selection }]);
+    node.click();
+    data.pop();
+    data.push([{ ...selection }]);
+    node.click();
+    data.pop();
+    selection.modelSettings.isLoading = true;
+    node.click();
+    selection.modelSettings.isLoading = false;
+  });
+  assert.deepEqual(await effortCalls(), []);
+  await level.click();
+  assert.deepEqual(await effortCalls(), [[models.regularModel, 'high', { persistAsDefault: false }]]);
+});
 
 test('quick picker changes a pair in one click, without automatic selection or a global default', async () => {
   const editor = await mountDraft(false, models);

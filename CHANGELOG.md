@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.7.2 (2026-12-14)
+
+### 恢复桌面端更新后的模型快捷栏
+
+- 修复桌面端自动更新并重启后，输入框底部的模型、思考强度和速度快捷栏消失的问题。已开启自动选档的新任务也能再次根据首条草稿选择思考强度。
+- 兼容新旧版客户端。切换标签时，如果会话信息不一致或无法确定该用哪个模型选择器，Ringside 会跳过这次切换，保留原有设置。
+
+### Restore model shortcuts after a desktop update
+
+- Fixed an issue that hid the model, reasoning effort and speed shortcuts after the desktop app updated and restarted. Automatic effort selection also works again for the first draft of a new task when enabled.
+- Both the previous and current desktop pickers are supported. If the conversation changes or more than one picker could apply, Ringside leaves the selection unchanged.
+
 ## 0.7.1 (2026-12-13)
 
 ### 固定快捷栏常用模型

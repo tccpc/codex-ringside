@@ -91,7 +91,7 @@ function ringsideQuickSpeeds({ picker, entries }, rows, current, effort) {
 
 function installRingsideQuickPicker(settings) {
   const KEY = '__ringsideQuickPicker';
-  const VERSION = 10;
+  const VERSION = 11;
   if (window[KEY]?.version === VERSION) return window[KEY].place();
   window[KEY]?.destroy?.();
 

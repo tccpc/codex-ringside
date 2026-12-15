@@ -5,6 +5,25 @@ const RINGSIDE_MODEL_BUTTON = 'button[data-composer-navigation-target="reasoning
 const RINGSIDE_PICKER = RINGSIDE_MODEL_BUTTON + '[data-selected-reasoning-effort]';
 const RINGSIDE_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
 
+function ringsideModelSelection(entries, conversationId) {
+  // A scoped wrapper is authoritative, even if it belongs to a previous tab.
+  const wrapped = entries.filter(item => item != null && Object.hasOwn(item, 'modelSelection'));
+  if (wrapped.length) return wrapped.find(item => item.conversationId === conversationId)?.modelSelection;
+
+  // Newer composers cache the API directly, often in several slots. Only
+  // accept one distinct API on this owner and reject conflicting scope data.
+  let selection;
+  for (const item of entries) {
+    const direct = typeof item?.selectComposerModelAndReasoningEffort === 'function';
+    if ((direct || typeof item?.isNewThreadDraft === 'boolean') && Object.hasOwn(item, 'conversationId') &&
+        (item.conversationId ?? null) !== conversationId) return;
+    if (!direct) continue;
+    if (selection && selection !== item) return;
+    selection = item;
+  }
+  return selection;
+}
+
 function ringsideComposerPicker(button, root) {
   if (!button.isConnected || button.closest(RINGSIDE_COMPOSER) !== root) return;
   const home = root.dataset.composerPlacement === 'home';
@@ -25,8 +44,8 @@ function ringsideComposerPicker(button, root) {
     // onSelectModel may persist an account default. The owner's API accepts
     // persistAsDefault: false for both a home draft and an existing thread.
     const entries = f.updateQueue?.memoCache?.data?.flat();
-    const selection = entries?.find(item => item?.modelSelection &&
-      item.conversationId === (conversationId ?? null))?.modelSelection;
+    if (!entries) continue;
+    const selection = ringsideModelSelection(entries, conversationId ?? null);
     if (typeof selection?.selectComposerModelAndReasoningEffort !== 'function') continue;
     const draft = home && entries.find(item => item?.isNewThreadDraft === true &&
       typeof item.updateDraftSettings === 'function');

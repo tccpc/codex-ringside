@@ -1,7 +1,7 @@
 // Local mode stays in the renderer. Only an explicitly selected judge gets an excerpt.
 function installRingsideAutoEffort(recommend, settings) {
   const KEY = '__ringsideAutoEffort';
-  const VERSION = 12;
+  const VERSION = 13;
   if (window[KEY]?.version === VERSION) return;
   window[KEY]?.destroy?.();
 

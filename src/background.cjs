@@ -38,6 +38,7 @@ const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
 const EXECUTION_FLAGS = ['autoModel', 'autoSpeed', 'allowFast', 'allowUltrafast'];
 const EXECUTION_MODELS = ['simpleModel', 'regularModel', 'complexModel'];
 const CONFIG_KEYS = ['taskTabs', 'quickPicker', 'quickPickerLayout', 'quickPickerModels', 'compactModelButton',
+  'resetForecast', 'resetForecastThreshold',
   'autoEffort', 'effortMin', 'effortMax', 'effortJudge',
   ...EXECUTION_FLAGS, ...EXECUTION_MODELS, 'modelMin', 'modelMax',
   'source', 'image', 'transparency', 'blur', ...Object.keys(IMAGE_EDITS)];
@@ -115,6 +116,16 @@ function normalizeExecution(raw, changes) {
   return saved;
 }
 
+function normalizeResetForecast(raw) {
+  const result = {};
+  if (raw?.resetForecast === false) result.resetForecast = false;
+  if (Number.isFinite(raw?.resetForecastThreshold)) {
+    const clamped = Math.round(Math.min(80, Math.max(20, raw.resetForecastThreshold)) / 5) * 5;
+    if (clamped !== 40) result.resetForecastThreshold = clamped;
+  }
+  return result;
+}
+
 function normalizeBackground(raw, changes = raw) {
   const image = text(raw?.image);
   const known = SOURCES.includes(raw?.source) && (raw.source !== 'image' || image);
@@ -128,6 +139,7 @@ function normalizeBackground(raw, changes = raw) {
     ...(['scale', 'minimal', 'model'].includes(raw?.quickPickerLayout) ? { quickPickerLayout: raw.quickPickerLayout } : {}),
     ...normalizeQuickPickerModels(raw?.quickPickerModels),
     ...(raw?.compactModelButton === false ? { compactModelButton: false } : {}),
+    ...normalizeResetForecast(raw),
     ...normalizeEffort(raw, changes),
     ...normalizeExecution(raw, changes),
     source: known ? raw.source : 'default',

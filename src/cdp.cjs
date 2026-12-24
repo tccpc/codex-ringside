@@ -28,14 +28,14 @@ function isMainWindow(target) {
 }
 
 function buildBootstrapScript() {
-  const scripts = ['usage-view.js', 'card.js', 'model-order.js', 'panel-style.js', 'background.js', 'task-source.js', 'task-tabs.js',
+  const scripts = ['usage-view.js', 'reset-forecast-view.js', 'card.js', 'model-order.js', 'panel-style.js', 'background.js', 'task-source.js', 'task-tabs.js',
     'effort-rules.js', 'effort-timing.js', 'composer-picker.js', 'task-routing.js', 'auto-effort.js',
     'quick-picker.js'].map(name => fs.readFileSync(path.join(__dirname, name), 'utf8'));
   return `(() => {
     window.__codexPlusCard?.destroy?.();
     window.__codexPlusBackground?.destroy?.();
     ${scripts.join('\n')}
-    installCodexRingsideCard(createRingsideUsageView);
+    installCodexRingsideCard(createRingsideUsageView, createRingsideForecastView);
     installCodexRingsideBackground();
     installRingsideTaskTabs(readRingsideProjects, window.__codexRingsideBackground, 'codex');
     installRingsideAutoEffort(recommendRingsideEffort, window.__codexRingsideBackground);
@@ -44,6 +44,7 @@ function buildBootstrapScript() {
 }
 
 const updateExpression = value => `window.__codexRingsideCard?.update(${JSON.stringify(value)})`;
+const forecastExpression = value => `window.__codexRingsideCard?.updateForecast(${JSON.stringify(value)})`;
 const backgroundCall = (method, ...args) => `window.__codexRingsideBackground?.${method}(${args.map(arg => JSON.stringify(arg)).join(', ')})`;
 
 async function listTargets(port = CDP_PORT, timeoutMs = 3000) {
@@ -60,15 +61,19 @@ class CdpSession {
     this.serial = 0;
     this.socket = null;
     this.onBinding = null;
+    this.onInvalidate = null;
+    this.disconnected = false;
   }
 
   async connect() {
+    this.disconnected = false;
     const ws = new WebSocket(assertLoopback(this.target.webSocketDebuggerUrl, this.port));
     this.socket = ws;
     ws.addEventListener('message', event => {
       let message;
       try { message = JSON.parse(event.data); } catch { return; }
       if (message?.method === 'Runtime.bindingCalled') this.onBinding?.(message.params);
+      else if (message?.method === 'Runtime.executionContextsCleared') this.onInvalidate?.();
       const request = this.pending.get(message?.id);
       if (!request) return;
       this.pending.delete(message.id);
@@ -76,7 +81,11 @@ class CdpSession {
       if (message.error || message.result?.exceptionDetails) request.reject(new Error('CDP evaluation failed'));
       else request.resolve(message.result);
     });
-    ws.addEventListener('close', () => this.rejectPending());
+    ws.addEventListener('close', () => {
+      this.disconnected = true;
+      this.rejectPending();
+      this.onInvalidate?.();
+    });
     ws.addEventListener('error', () => this.rejectPending());
     await new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -126,6 +135,8 @@ class CdpSession {
   }
 
   close() {
+    this.onInvalidate = null;
+    this.disconnected = true;
     this.onClose?.();
     this.rejectPending();
     this.socket?.close();
@@ -135,10 +146,13 @@ class CdpSession {
 
 // Keeps one session per main window; a scan installs the card and replays the latest value.
 class RendererInjector {
-  constructor({ port = CDP_PORT } = {}) {
+  constructor({ port = CDP_PORT, onInvalidate = null } = {}) {
     this.port = port;
+    this.onInvalidate = onInvalidate;
+    this.invalidateTimer = null;
     this.sessions = new Map();
     this.currentValue = null;
+    this.forecastValue = null;
     this.background = null;
     this.onPanelMessage = null;
     this.onReadUsage = null;
@@ -148,9 +162,19 @@ class RendererInjector {
     this.stopped = false;
   }
 
+  scheduleInvalidate() {
+    if (this.stopped || !this.onInvalidate) return;
+    clearTimeout(this.invalidateTimer);
+    this.invalidateTimer = setTimeout(() => {
+      this.invalidateTimer = null;
+      if (!this.stopped) this.onInvalidate?.();
+    }, 150);
+  }
+
   async connectSession(session) {
     const notify = message => session.evaluate(backgroundCall('notify', message));
     session.onClose = () => this.effortService?.cancel(session);
+    session.onInvalidate = () => this.scheduleInvalidate();
     session.onBinding = ({ name, payload }) => {
       if (name === PANEL_BINDING) this.onPanelMessage?.(payload, notify);
       if (name === EFFORT_BINDING && this.effortService) {
@@ -192,7 +216,7 @@ class RendererInjector {
       const pages = (await listTargets(this.port)).filter(isMainWindow);
       const live = new Set(pages.map(target => target.id));
       for (const [id, session] of this.sessions) {
-        if (!live.has(id)) {
+        if (!live.has(id) || session.disconnected) {
           session.close();
           this.sessions.delete(id);
         }
@@ -205,6 +229,7 @@ class RendererInjector {
           if (!existing) await this.connectSession(session);
           await session.evaluate(script);
           if (this.currentValue) await session.evaluate(updateExpression(this.currentValue));
+          if (this.forecastValue) await session.evaluate(forecastExpression(this.forecastValue));
           await this.syncBackground(session);
           await session.evaluate(backgroundCall('setEffortModels', this.effortModels));
           if (this.stopped) {
@@ -243,6 +268,11 @@ class RendererInjector {
     await this.eachSession(session => session.evaluate(updateExpression(value)));
   }
 
+  async updateForecast(value) {
+    this.forecastValue = value;
+    await this.eachSession(session => session.evaluate(forecastExpression(value)));
+  }
+
   async setBackground(background) {
     this.background = background;
     await this.eachSession(session => this.syncBackground(session));
@@ -255,6 +285,8 @@ class RendererInjector {
 
   stop() {
     this.stopped = true;
+    clearTimeout(this.invalidateTimer);
+    this.invalidateTimer = null;
     this.clearSessions();
   }
 }

@@ -590,3 +590,26 @@ test('model shortcut slots persist independently and store only distinct valid I
     assert.deepEqual(await reopened.commit({ quickPickerModels: value }), initial);
   }
 });
+
+test('reset forecast defaults to enabled at 40% and persists opt-out and clamped thresholds', async () => {
+  const { store, root } = harness();
+  const initial = store.read();
+  assert.equal(Object.hasOwn(initial, 'resetForecast'), false);
+  assert.equal(Object.hasOwn(initial, 'resetForecastThreshold'), false);
+
+  await store.commit({ resetForecast: false, resetForecastThreshold: 53 });
+  const saved = new BackgroundStore({ root }).config;
+  assert.equal(saved.resetForecast, false);
+  assert.equal(saved.resetForecastThreshold, 55);
+
+  await store.commit({ resetForecast: true, resetForecastThreshold: 120 });
+  const clampedHigh = new BackgroundStore({ root }).config;
+  assert.equal(Object.hasOwn(clampedHigh, 'resetForecast'), false);
+  assert.equal(clampedHigh.resetForecastThreshold, 80);
+
+  await store.commit({ resetForecastThreshold: 5 });
+  assert.equal(new BackgroundStore({ root }).config.resetForecastThreshold, 20);
+
+  await store.commit({ resetForecastThreshold: 40 });
+  assert.equal(Object.hasOwn(new BackgroundStore({ root }).config, 'resetForecastThreshold'), false);
+});

@@ -108,7 +108,6 @@ test('AppKit readiness before the first window does not turn other apps’ activ
     snapshot([oldClient]),
     snapshot([next], { ...otherApp, inputIdleMs: 69 }),
     snapshot([next], { ...otherApp, inputIdleMs: 50, inputStamp: 8 }),
-    snapshot([next], { ...otherApp, inputIdleMs: 1050, inputStamp: 8 }),
     ...backgroundReopen
   ]);
   await context.controller.tick();
@@ -116,19 +115,18 @@ test('AppKit readiness before the first window does not turn other apps’ activ
   assert.equal(context.records.at(-1).reason, 'background');
   context.clock.now += 3000;
   await context.controller.tick();
-  assert.equal(context.records.at(-1).reason, 'waiting-for-idle');
-  context.clock.now += 1000;
-  await context.controller.tick();
   assert.deepEqual(context.calls, ['quit', 'launch']);
 });
 
-test('input after the first window appears cancels even if the client stays behind another app', async () => {
+test('ongoing input in another foreground app does not cancel a background update after its window appears', async () => {
+  const base = { launchedAt: NOW - 200 };
   const context = harness([
     snapshot([oldClient]),
-    snapshot([replacement({ finishedLaunching: false, onscreen: false })], { ...otherApp, inputIdleMs: 200 }),
-    snapshot([replacement({ onscreen: true })], { ...otherApp, inputIdleMs: 1100 }),
-    snapshot([replacement({ onscreen: false })], { ...otherApp, inputIdleMs: 50, inputStamp: 8 }),
-    snapshot([replacement()], { inputIdleMs: 60000 })
+    snapshot([replacement({ ...base, finishedLaunching: false, onscreen: false })], { ...otherApp, inputIdleMs: 200 }),
+    snapshot([replacement({ ...base, onscreen: true })], { ...otherApp, inputIdleMs: 1100 }),
+    snapshot([replacement({ ...base, onscreen: true })], { ...otherApp, inputIdleMs: 50, inputStamp: 8 }),
+    snapshot([replacement({ ...base, onscreen: true })], { ...otherApp, inputIdleMs: 2050, inputStamp: 8 }),
+    ...backgroundReopen
   ]);
   await context.controller.tick();
   await context.controller.tick();
@@ -136,10 +134,50 @@ test('input after the first window appears cancels even if the client stays behi
   await context.controller.tick();
   context.clock.now += 200;
   await context.controller.tick();
+  assert.equal(context.records.at(-1).reason, 'background');
+  assert.equal(context.controller.pendingLaunch, true);
+  context.clock.now += 2000;
+  await context.controller.tick();
+  assert.deepEqual(context.calls, ['quit', 'launch']);
+});
+
+test('input after the replacement displays a foreground window cancels the handoff', async () => {
+  const context = harness([
+    snapshot([oldClient]),
+    snapshot([replacement({ finishedLaunching: false, onscreen: false })], { inputIdleMs: 120 }),
+    snapshot([replacement({ onscreen: true })], { inputIdleMs: 50, inputStamp: 8 }),
+    snapshot([replacement({ onscreen: true })], { inputIdleMs: 60000, inputStamp: 8 })
+  ]);
+  await context.controller.tick();
+  await context.controller.tick();
+  assert.equal(context.records.at(-1).reason, 'still-launching');
+  context.clock.now += 500;
+  await context.controller.tick();
   assert.equal(context.records.at(-1).reason, 'user-input');
   await context.controller.tick();
   assert.deepEqual(context.calls, []);
   assert.equal(context.controller.pendingLaunch, false);
+});
+
+test('clicking an in-app restart button before the replacement displays a window still recovers the port', async () => {
+  const starting = replacement({ launchedAt: NOW - 400, finishedLaunching: false, onscreen: false });
+  const ready = { ...starting, finishedLaunching: true, onscreen: true };
+  const context = harness([
+    snapshot([oldClient]),
+    snapshot([starting], { inputIdleMs: 120, inputStamp: 7 }),
+    snapshot([ready], { inputIdleMs: 620, inputStamp: 7 }),
+    snapshot([ready], { inputIdleMs: 1120, inputStamp: 7 }),
+    ...backgroundReopen
+  ]);
+  await context.controller.tick();
+  await context.controller.tick();
+  assert.equal(context.records.at(-1).reason, 'still-launching');
+  context.clock.now += 500;
+  await context.controller.tick();
+  assert.equal(context.records.at(-1).reason, 'waiting-for-idle');
+  context.clock.now += 500;
+  await context.controller.tick();
+  assert.deepEqual(context.calls, ['quit', 'launch', 'show']);
 });
 
 test('an update which already came forward cannot restart in the background', async () => {
@@ -171,12 +209,12 @@ test('a focus change at the final native check cancels the update without retryi
   assert.deepEqual(context.records.at(-1), { event: 'quit-refused', desktopUpdate: true, reason: 'foreground-changed' });
 });
 
-test('a foreground replacement during an overlap keeps its input protection after the old client exits', async () => {
-  const next = replacement({ finishedLaunching: false, onscreen: false });
+test('a foreground replacement window during an overlap keeps its input protection after the old client exits', async () => {
+  const next = replacement({ finishedLaunching: false, onscreen: true });
   const context = harness([
     snapshot([oldClient]),
     snapshot([oldClient, next]),
-    snapshot([next], { ...otherApp, inputIdleMs: 100 })
+    snapshot([next], { ...otherApp, inputIdleMs: 100, inputStamp: 8 })
   ]);
   await context.controller.tick();
   await context.controller.tick();
@@ -188,15 +226,47 @@ test('a foreground replacement during an overlap keeps its input protection afte
   assert.deepEqual(context.calls, []);
 });
 
-for (const [label, overrides] of [
-  ['unchanged build', { build: oldClient.build }],
-  ['unknown build', { build: null }],
-  ['different bundle', { bundleID: 'other' }],
-  ['same PID', { pid: oldClient.pid }]
+test('process overlap during an update or soft restart does not reject the replacement on early input', async () => {
+  const next = replacement({ launchedAt: NOW - 400, finishedLaunching: false, onscreen: false });
+  const ready = { ...next, finishedLaunching: true, onscreen: true };
+  const context = harness([
+    snapshot([oldClient]),
+    snapshot([oldClient, next], { ...otherApp, inputIdleMs: 90, inputStamp: 8 }),
+    snapshot([ready], { ...otherApp, inputIdleMs: 40, inputStamp: 9 }),
+    ...backgroundReopen
+  ]);
+  await context.controller.tick();
+  await context.controller.tick();
+  assert.equal(context.records.at(-1).reason, 'multiple-instances');
+  assert.equal(context.records.at(-1).desktopUpdate, true);
+  context.clock.now += 3000;
+  await context.controller.tick();
+  assert.deepEqual(context.calls, ['quit', 'launch']);
+});
+
+test('a managed session soft-restarting with the same build recovers its debug port', async () => {
+  const softRestart = replacement({ build: oldClient.build, launchedAt: NOW - 4000 });
+  const context = harness([
+    snapshot([oldClient]),
+    snapshot([softRestart], otherApp),
+    ...backgroundReopen
+  ]);
+  await context.controller.tick();
+  await context.controller.tick();
+  assert.deepEqual(context.calls, ['quit', 'launch']);
+  assert.equal(context.records.at(-1).desktopUpdate, true);
+});
+
+for (const [label, previousOverrides, nextOverrides] of [
+  ['unchanged build from an unmanaged session', { debugPort: null }, { build: oldClient.build }],
+  ['unknown build', {}, { build: null }],
+  ['different bundle', {}, { bundleID: 'other' }],
+  ['same PID', {}, { pid: oldClient.pid }]
 ]) {
   test(`${label} does not qualify for background update recovery`, async () => {
-    const next = replacement({ ...overrides, launchedAt: NOW - 4000 });
-    const context = harness([snapshot([oldClient]), snapshot([next], otherApp)]);
+    const prev = { ...oldClient, ...previousOverrides };
+    const next = replacement({ ...nextOverrides, launchedAt: NOW - 4000 });
+    const context = harness([snapshot([prev]), snapshot([next], otherApp)]);
     await context.controller.tick();
     await context.controller.tick();
     assert.deepEqual(context.calls, []);
@@ -205,22 +275,38 @@ for (const [label, overrides] of [
   });
 }
 
-test('a build change long after the previous process exited is an ordinary launch', async () => {
+test('a slow updater taking over a minute still qualifies within the three-minute update window', async () => {
+  const next = replacement({ launchedAt: NOW + 90000 });
   const context = harness([
-    snapshot([oldClient]), snapshot([]),
-    snapshot([replacement({ launchedAt: NOW + 60000, finishedLaunching: false, onscreen: false })], { ...otherApp, inputIdleMs: 183 })
+    snapshot([oldClient]),
+    snapshot([]),
+    snapshot([next], otherApp),
+    ...backgroundReopen
   ]);
   await context.controller.tick();
   await context.controller.tick();
-  context.clock.now += 60840;
+  context.clock.now += 94000;
+  await context.controller.tick();
+  assert.deepEqual(context.calls, ['quit', 'launch']);
+  assert.equal(context.records.at(-1).desktopUpdate, true);
+});
+
+test('a build change long after the previous process exited is an ordinary launch', async () => {
+  const context = harness([
+    snapshot([oldClient]), snapshot([]),
+    snapshot([replacement({ launchedAt: NOW + 180001, finishedLaunching: false, onscreen: false })], { ...otherApp, inputIdleMs: 183 })
+  ]);
+  await context.controller.tick();
+  await context.controller.tick();
+  context.clock.now += 180840;
   await context.controller.tick();
   assert.equal(context.records.at(-1).desktopUpdate, false);
   assert.equal(context.records.at(-1).reason, 'user-input');
   assert.deepEqual(context.calls, []);
 });
 
-test('foreground input, visible windows and unknown visibility cannot be discounted during an update', async () => {
-  for (const [frontmostPid, onscreen] of [[42, false], [null, false], [1, true], [1, null]]) {
+test('visible foreground windows and unknown visibility cannot be discounted during an update', async () => {
+  for (const [frontmostPid, onscreen] of [[42, true], [42, null], [null, false], [1, null]]) {
     const next = replacement({ launchedAt: NOW - 840, finishedLaunching: false, onscreen });
     const context = harness([snapshot([oldClient]), snapshot([next], { frontmostPid, inputIdleMs: 183 })]);
     await context.controller.tick();
@@ -229,6 +315,25 @@ test('foreground input, visible windows and unknown visibility cannot be discoun
     assert.equal(context.controller.pendingLaunch, false);
     assert.deepEqual(context.calls, []);
   }
+});
+
+test('an update shortly after an initial launch bypasses the regular cooldown once, then enforces update cooldown', async () => {
+  const next = replacement({ launchedAt: NOW - 4000 });
+  const allowed = harness([snapshot([oldClient]), snapshot([next], otherApp), ...backgroundReopen], {
+    lastAttemptAt: NOW - 20000
+  });
+  await allowed.controller.tick();
+  await allowed.controller.tick();
+  assert.deepEqual(allowed.calls, ['quit', 'launch']);
+
+  const blocked = harness([snapshot([oldClient]), snapshot([next], otherApp)], {
+    lastAttemptAt: NOW - 20000,
+    lastUpdateAttemptAt: NOW - 20000
+  });
+  await blocked.controller.tick();
+  await blocked.controller.tick();
+  assert.deepEqual(blocked.calls, []);
+  assert.equal(blocked.records.at(-1).event, 'skipped-cooldown');
 });
 
 test('update recovery respects observe mode, existing ports, cooldown and occupied ports', async () => {

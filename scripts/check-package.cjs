@@ -16,6 +16,7 @@ try {
   for (const name of ['src/composer-picker.js', 'src/quick-picker.js']) assert.ok(names.has(name), `Missing: ${name}`);
   for (const name of ['src/effort-rules.js', 'src/effort-timing.js', 'src/model-order.js', 'src/panel-style.js', 'src/task-routing.js', 'src/auto-effort.js', 'src/effort-judge.cjs', 'src/effort-service.cjs']) assert.ok(names.has(name), `Missing: ${name}`);
   for (const name of ['src/usage.cjs', 'src/usage-log.cjs', 'src/usage-prices.cjs', 'src/usage-view.js']) assert.ok(names.has(name), `Missing: ${name}`);
+  for (const name of ['src/reset-forecast.cjs', 'src/reset-forecast-view.js']) assert.ok(names.has(name), `Missing: ${name}`);
   execFileSync('tar', ['-xzf', path.join(temp, pack.filename), '-C', temp]);
   const unpacked = path.join(temp, 'package');
   const pkg = JSON.parse(fs.readFileSync(path.join(unpacked, 'package.json'), 'utf8'));

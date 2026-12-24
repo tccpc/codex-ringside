@@ -479,6 +479,119 @@ test('the macOS shell and opaque window layers stay behind custom backgrounds', 
   assert.equal(await nativeBackdrop.evaluate(node => getComputedStyle(node).zIndex), '-1');
 });
 
+test('browser panels and embedded webviews keep the native solid surface instead of custom backgrounds', async () => {
+  await page.evaluate(() => {
+    const main = document.querySelector('[data-app-shell-main-surface]');
+    main.style.borderTopLeftRadius = '12px';
+    main.style.borderBottomLeftRadius = '12px';
+    main.insertAdjacentHTML('beforeend', `
+      <div id="browser-titlebar" data-app-shell-focus-area="right-panel"
+        style="position:absolute; top:0; right:0; width:420px; height:48px; background:transparent;">标签栏</div>
+      <aside id="right-panel" data-app-shell-focus-area="right-panel"
+        style="position:absolute; top:48px; right:0; bottom:0; width:420px;">
+        <div id="right-panel-surface" class="electron:bg-surface" style="position:absolute; inset:0; background:var(--color-surface);">
+          <div id="browser-tab-panel" role="tabpanel" data-app-shell-tab-panel-controller="right" aria-hidden="false" style="position:absolute; inset:0;">
+            <div id="browser-chrome" data-browser-sidebar-chrome-expanded="true" style="position:absolute; inset:0;">
+              <div id="browser-new-tab" data-new-tab-scroll-root="true" style="position:absolute; inset:0; background:var(--color-surface);"></div>
+            </div>
+          </div>
+          <div id="diff-tab-panel" role="tabpanel" data-app-shell-tab-panel-controller="right" aria-hidden="true" inert style="position:absolute; inset:0; background:var(--color-surface);"></div>
+        </div>
+      </aside>
+    `);
+    document.body.insertAdjacentHTML('beforeend', `
+      <div data-embedded-frame-host-root="true" style="position:fixed; inset:0; pointer-events:none;">
+        <div data-browser-host-root="" style="position:fixed; inset:0; pointer-events:none;">
+          <div id="floating-webview-host" data-browser-sidebar-webview="tab-1" data-app-shell-focus-area="right-panel"
+            style="position:fixed; right:0; top:88px; width:420px; bottom:0; opacity:0.35; visibility:visible;">
+            <webview style="width:100%; height:100%;"></webview>
+          </div>
+          <div id="hidden-capture-host" data-browser-sidebar-webview="tab-2"
+            style="position:fixed; left:0; top:0; width:300px; height:300px; opacity:0.001; visibility:visible; pointer-events:none;">
+            <webview style="width:100%; height:100%;"></webview>
+          </div>
+        </div>
+      </div>
+    `);
+  });
+
+  await page.evaluate(() => window.setBackground({ source: 'image', image: 'fixture.png' }));
+  await page.waitForFunction(() => document.querySelectorAll('#codex-ringside-backdrop .ringside-backdrop-shield').length > 0);
+
+  const initial = await page.evaluate(() => {
+    const main = document.querySelector('[data-app-shell-main-surface]');
+    const titlebar = document.getElementById('browser-titlebar');
+    const rightPanel = document.getElementById('right-panel');
+    const rightSurface = document.getElementById('right-panel-surface');
+    const shields = [...document.querySelectorAll('#codex-ringside-backdrop .ringside-backdrop-shield')]
+      .map(node => ({ rect: node.getBoundingClientRect().toJSON(), bg: getComputedStyle(node).backgroundColor }));
+    return {
+      mainBg: getComputedStyle(main).backgroundColor,
+      titlebarBg: getComputedStyle(titlebar).backgroundColor,
+      rightPanelBg: getComputedStyle(rightPanel).backgroundColor,
+      rightSurfaceBg: getComputedStyle(rightSurface).backgroundColor,
+      rightSurfacePageLayer: rightSurface.hasAttribute('data-ringside-page-layer'),
+      rightPanelRect: rightPanel.getBoundingClientRect().toJSON(),
+      titlebarRect: titlebar.getBoundingClientRect().toJSON(),
+      shields
+    };
+  });
+
+  assert.equal(initial.mainBg, 'rgba(0, 0, 0, 0)');
+  assert.equal(initial.titlebarBg, 'rgb(255, 255, 255)');
+  assert.equal(initial.rightPanelBg, 'rgb(255, 255, 255)');
+  assert.equal(initial.rightSurfaceBg, 'rgb(255, 255, 255)');
+  assert.equal(initial.rightSurfacePageLayer, false);
+  // Both titlebar and panel are shielded, and the hidden 0.001-opacity capture host at left:0 is ignored.
+  assert.equal(initial.shields.every(shield => shield.bg === 'rgb(255, 255, 255)'), true);
+  assert.equal(initial.shields.some(shield => shield.rect.left < 50), false);
+  assert.equal(initial.shields.some(shield => Math.abs(shield.rect.width - initial.rightPanelRect.width) < 2
+    && Math.abs(shield.rect.top - initial.rightPanelRect.top) < 2), true);
+  assert.equal(initial.shields.some(shield => Math.abs(shield.rect.height - initial.titlebarRect.height) < 2
+    && Math.abs(shield.rect.top - initial.titlebarRect.top) < 2), true);
+
+  // Resizing the split browser panel updates the shield width on the next frame.
+  await page.evaluate(() => {
+    document.getElementById('browser-titlebar').style.width = '540px';
+    document.getElementById('right-panel').style.width = '540px';
+    document.getElementById('floating-webview-host').style.width = '540px';
+  });
+  await page.waitForFunction(() => [...document.querySelectorAll('#codex-ringside-backdrop .ringside-backdrop-shield')]
+    .some(node => Math.abs(node.getBoundingClientRect().width - 540) < 2));
+
+  // Switching the right panel from the browser tab to a non-browser tab restores the custom background there.
+  await page.evaluate(() => {
+    const browserTab = document.getElementById('browser-tab-panel');
+    const diffTab = document.getElementById('diff-tab-panel');
+    browserTab.setAttribute('aria-hidden', 'true');
+    browserTab.setAttribute('inert', '');
+    diffTab.setAttribute('aria-hidden', 'false');
+    diffTab.removeAttribute('inert');
+    document.getElementById('floating-webview-host').style.visibility = 'hidden';
+  });
+  await page.waitForFunction(() => document.querySelectorAll('#codex-ringside-backdrop .ringside-backdrop-shield').length === 0);
+  assert.equal(await page.evaluate(() => getComputedStyle(document.getElementById('right-panel-surface')).backgroundColor), 'rgba(0, 0, 0, 0)');
+  assert.equal(await page.evaluate(() => document.querySelectorAll('[data-ringside-browser-region]').length), 0);
+
+  // Switching back to the browser tab re-shields it and clears data-ringside-page-layer on its ancestors.
+  await page.evaluate(() => {
+    const browserTab = document.getElementById('browser-tab-panel');
+    const diffTab = document.getElementById('diff-tab-panel');
+    browserTab.setAttribute('aria-hidden', 'false');
+    browserTab.removeAttribute('inert');
+    diffTab.setAttribute('aria-hidden', 'true');
+    diffTab.setAttribute('inert', '');
+    document.getElementById('floating-webview-host').style.visibility = 'visible';
+  });
+  await page.waitForFunction(() => document.querySelectorAll('#codex-ringside-backdrop .ringside-backdrop-shield').length > 0);
+  assert.equal(await page.evaluate(() => document.getElementById('right-panel-surface').hasAttribute('data-ringside-page-layer')), false);
+
+  // Turning off the background removes all browser region markers and shields.
+  await page.evaluate(() => window.setBackground({ source: 'default' }));
+  assert.equal(await page.evaluate(() => document.querySelectorAll('#codex-ringside-backdrop .ringside-backdrop-shield').length), 0);
+  assert.equal(await page.evaluate(() => document.querySelectorAll('[data-ringside-browser-region]').length), 0);
+});
+
 test('the background panel can replace a missing saved image and switch images without electronBridge', async () => {
   await page.evaluate(() => { delete window.electronBridge; });
   await page.evaluate(config => window.__codexRingsideBackground.apply({
@@ -2701,4 +2814,180 @@ test('the minimal effort popover only offers supported levels, then returns to t
   await grid().getByRole('button', { name: 'GPT-6.3 Astra · Max', exact: true }).click();
   await awaitChoice(models.complexModel, 'max', null);
   await quickBar().getByRole('button', { name: '思考强度 · Max' }).waitFor();
+});
+
+test('reset forecast shows summary strip, switches to localized Chinese radar tab with safe links and resets tab on close', async () => {
+  await page.evaluate(() => {
+    window.setForecastState({
+      enabled: true,
+      status: 'ready',
+      threshold: 40,
+      generatedAt: '2026-12-23T13:35:10.877Z',
+      fetchedAt: Date.now(),
+      next24h: { probability: 21, low: 8, high: 41 },
+      nearTerm: { hours: 6, probability: 2, low: 1, high: 10 },
+      hintBoost: false,
+      hintDelta24h: 0,
+      headline: 'A reset looks unlikely, and this wait is right on the average',
+      scheduledReset: null,
+      activeWatch: null,
+      lastResetAt: '2026-12-19T22:21:11.000Z',
+      hoursSinceLastReset: 100.8,
+      recentMedianDays: 2.8,
+      resetsLast7Days: 1,
+      resetsLast30Days: 5,
+      totalResets: 78,
+      recentResets: [
+        {
+          at: '2026-12-19T22:21:11.000Z',
+          resetType: 'regular',
+          gapDays: 7.8,
+          zhText: '回到100%。这个周末你会做什么？',
+          originalText: 'Back to 100%. What will you do this weekend?',
+          url: 'https://x.com/thsottiaux/status/1'
+        },
+        {
+          at: '2026-11-26T07:26:16.000Z',
+          resetType: 'banked',
+          gapDays: 13.4,
+          zhText: null,
+          originalText: 'Unsafe English fallback text should stay in title only',
+          url: 'javascript:alert(1)'
+        }
+      ],
+      accuracy24hSkill: 15.5,
+      sources: {
+        forecastUrl: 'https://codex.lunarwerx.com/',
+        resetsUrl: 'https://codex-resets.com/zh-CN'
+      },
+      sourceUrl: 'https://codex.lunarwerx.com/'
+    });
+  });
+
+  // Normal state: no sidebar dot.
+  assert.equal(await page.locator('#codex-ringside-card .ringside-forecast-dot').isVisible(), false);
+  await hover();
+  const strip = page.locator('#codex-ringside-tooltip .ringside-forecast-strip');
+  assert.equal(await strip.isVisible(), true);
+  assert.ok((await strip.innerText()).includes('24h 21%'));
+  await strip.click();
+
+  const radar = page.locator('#ringside-tip-panel-radar');
+  assert.equal(await radar.isVisible(), true);
+  const text = await radar.innerText();
+  for (const snippet of ['21%', '8%–41%', '2%', '1%–10%', '暂无预告', '当前重置可能性温和', '距上次重置', '近期中位 2.8 天', '常规重置', '重置卡', '回到100%。这个周末你会做什么？', '官方已发放备用重置卡', 'Forecast', 'Resets']) {
+    assert.ok(text.includes(snippet), snippet);
+  }
+  assert.ok(!text.includes('A reset looks unlikely'));
+  assert.ok(!text.includes('Back to 100%'));
+  assert.ok(!text.includes('Unsafe English fallback text'));
+  assert.equal(await radar.locator('.ringside-reset-row').first().getAttribute('title'), 'Back to 100%. What will you do this weekend?');
+
+  const links = await radar.locator('a').evaluateAll(nodes => nodes.map(a => ({ href: a.href, target: a.target, rel: a.rel })));
+  assert.equal(links.length, 3);
+  assert.ok(links.every(link => link.href.startsWith('https://') && link.target === '_blank' && link.rel.includes('noopener')));
+
+  // Closing the tooltip resets back to the quota tab.
+  await page.keyboard.press('Escape');
+  await hover();
+  assert.equal(await page.locator('#ringside-tip-panel-quota').isVisible(), true);
+  assert.equal(await radar.isVisible(), false);
+});
+
+test('reset forecast badge reacts to scheduled, hint, high and landed states, marks seen on radar view and follows settings', async () => {
+  const baseForecast = {
+    enabled: true,
+    status: 'ready',
+    threshold: 40,
+    generatedAt: '2026-12-23T13:35:10.877Z',
+    fetchedAt: Date.now(),
+    next24h: { probability: 62, low: 41, high: 79 },
+    nearTerm: { hours: 6, probability: 24, low: 12, high: 40 },
+    hintBoost: true,
+    hintDelta24h: 22,
+    headline: 'Official hint detected',
+    scheduledReset: null,
+    activeWatch: null,
+    lastResetAt: '2026-12-19T21:52:32.000Z',
+    hoursSinceLastReset: 87.7,
+    recentMedianDays: 2.8,
+    recentResets: [],
+    sources: {
+      forecastUrl: 'https://codex.lunarwerx.com/',
+      resetsUrl: 'https://codex-resets.com/zh-CN'
+    },
+    sourceUrl: 'https://codex.lunarwerx.com/'
+  };
+
+  // Low weekly quota + hint boost => purple pulsing badge + spend-freely copy.
+  await page.evaluate(data => {
+    window.setState('single'); // weekly quota 20%
+    window.setForecastState(data);
+  }, baseForecast);
+  const dot = page.locator('#codex-ringside-card .ringside-forecast-dot');
+  assert.equal(await dot.isVisible(), true);
+  assert.equal(await dot.getAttribute('data-level'), 'hint');
+  assert.equal(await dot.getAttribute('data-seen'), 'false');
+
+  await hover();
+  const stripText = await page.locator('#codex-ringside-tooltip .ringside-forecast-strip').innerText();
+  assert.ok(stripText.includes('官方暗示') && stripText.includes('可放心消耗'), stripText);
+  await page.locator('#ringside-tip-tab-radar').click();
+  assert.equal(await dot.getAttribute('data-seen'), 'true');
+  await page.keyboard.press('Escape');
+
+  // Official scheduled reset => amber scheduled badge + countdown card.
+  await page.evaluate(data => window.setForecastState({
+    ...data,
+    hintBoost: false,
+    scheduledReset: {
+      id: 'sched-1',
+      resetType: 'regular',
+      announcedAt: new Date(Date.now() - 3600 * 1000).toISOString(),
+      scheduledFor: new Date(Date.now() + 4 * 3600 * 1000).toISOString(),
+      zhText: '重置将于今日晚间前落地。',
+      originalText: 'Reset landing later today.',
+      url: 'https://x.com/thsottiaux/status/999'
+    }
+  }), baseForecast);
+  assert.equal(await dot.getAttribute('data-level'), 'scheduled');
+  assert.equal(await dot.getAttribute('data-seen'), 'false');
+  await hover();
+  assert.ok((await page.locator('#codex-ringside-tooltip .ringside-forecast-strip').innerText()).includes('官方已预告常规重置'));
+  await page.locator('#ringside-tip-tab-radar').click();
+  assert.ok((await page.locator('#ringside-tip-panel-radar').innerText()).includes('重置将于今日晚间前落地。'));
+  await page.keyboard.press('Escape');
+
+  // High probability without hint => amber badge.
+  await page.evaluate(data => window.setForecastState({ ...data, generatedAt: '2026-12-23T14:00:00.000Z', hintBoost: false }), baseForecast);
+  assert.equal(await dot.getAttribute('data-level'), 'high');
+  assert.equal(await dot.getAttribute('data-seen'), 'false');
+
+  // Recently landed reset => green badge.
+  await page.evaluate(data => window.setForecastState({
+    ...data,
+    hintBoost: false,
+    lastResetAt: new Date(Date.now() - 10 * 60 * 1000).toISOString()
+  }), baseForecast);
+  assert.equal(await dot.getAttribute('data-level'), 'landed');
+
+  // Raising threshold hides high-probability alert when not landed.
+  await page.evaluate(data => window.setForecastState({
+    ...data,
+    hintBoost: false,
+    next24h: { probability: 45, low: 30, high: 60 },
+    nearTerm: { hours: 6, probability: 5, low: 1, high: 12 },
+    threshold: 60
+  }), baseForecast);
+  assert.equal(await dot.isVisible(), false);
+
+  // Turning off the switch in Appearance hides dot, tabs and strip.
+  await page.locator('#native-usage').click();
+  const toggle = page.locator('#codex-ringside-panel').getByRole('switch', { name: '全站重置预测提醒' });
+  await toggle.click();
+  assert.equal(await toggle.getAttribute('aria-checked'), 'false');
+  await page.keyboard.press('Escape');
+  await hover();
+  assert.equal(await page.locator('#codex-ringside-tooltip .ringside-view-tabs').isVisible(), false);
+  assert.equal(await page.locator('#codex-ringside-tooltip .ringside-forecast-strip').isVisible(), false);
 });

@@ -1,6 +1,6 @@
-// Runs inside the Codex renderer. cdp.cjs supplies the optional usage view.
-function installCodexRingsideCard(createUsageView) {
-  const VERSION = 23;
+// Runs inside the Codex renderer. cdp.cjs supplies the optional usage and forecast views.
+function installCodexRingsideCard(createUsageView, createForecastView) {
+  const VERSION = 25;
   const KEY = '__codexRingsideCard';
   const STALE_AFTER_MS = 150000;
   const TICKS = 30;
@@ -41,6 +41,7 @@ function installCodexRingsideCard(createUsageView) {
   `;
   style.textContent = `
     #codex-ringside-card {
+      position: relative;
       --ringside-track: #dfe3e9; --ringside-text: #25313a; --ringside-label: #65737c;
       --ringside-hover: color-mix(in srgb, var(--ringside-text) 12%, transparent);
       box-sizing: border-box; width: 30px; flex: 0 0 auto; align-self: center; margin: 0 0 8px; padding: 0;
@@ -62,7 +63,7 @@ function installCodexRingsideCard(createUsageView) {
     @media (prefers-color-scheme: dark) {
       html:not(.light):not([data-theme="light"]) #codex-ringside-card { ${dark} }
     }
-    #codex-ringside-card[hidden], #codex-ringside-tooltip[hidden], #codex-ringside-tooltip [hidden] { display: none !important; }
+    #codex-ringside-card[hidden], #codex-ringside-card [hidden], #codex-ringside-tooltip[hidden], #codex-ringside-tooltip [hidden] { display: none !important; }
     #codex-ringside-card:focus-visible { outline: 1px solid var(--ringside-text); outline-offset: 2px; }
     #codex-ringside-card .ringside-meter { position: relative; flex: 0 0 auto; width: 30px; height: 30px; }
     #codex-ringside-card .ringside-meter[data-tone="normal"] { --ringside-glow: #34e08280; }
@@ -216,7 +217,9 @@ function installCodexRingsideCard(createUsageView) {
     tokens: 'M12 2 2 7l10 5 10-5zM2 12l10 5 10-5M2 17l10 5 10-5',
     dollar: 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M15 8.5c-1-1.6-6-1.5-6 1 0 3 6 1.7 6 5 0 2.5-5 2.6-6 1M12 6v12',
     search: 'M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0M16 16l5 5',
-    info: 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 11v5M12 7.5v.2'
+    info: 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 11v5M12 7.5v.2',
+    radar: 'M12 12m-2 0a2 2 0 1 0 4 0a2 2 0 1 0-4 0M16.2 7.8a6 6 0 0 1 0 8.4M7.8 16.2a6 6 0 0 1 0-8.4M19.1 4.9a10 10 0 0 1 0 14.2M4.9 19.1a10 10 0 0 1 0-14.2',
+    external: 'M14 3h7v7M10 14 21 3M21 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5'
   };
   function icon(name, size = 14) {
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -241,8 +244,26 @@ function installCodexRingsideCard(createUsageView) {
   usageButton.addEventListener('click', openUsageMenu);
   actions.append(settingsButton, usageButton);
   const usage = createUsageView?.(element, style, () => { if (!tooltip.hidden) positionTooltip(); }, icon);
-  tooltip.append(details, actions);
-  if (usage) actions.before(usage.root);
+  const forecast = createForecastView?.(element, style, () => { if (!tooltip.hidden) positionTooltip(); }, icon);
+  const quotaPane = element('ringside-quota-pane');
+  quotaPane.append(details);
+  if (forecast) {
+    quotaPane.append(forecast.summaryBanner);
+    quotaPane.id = 'ringside-tip-panel-quota';
+    quotaPane.setAttribute('role', 'tabpanel');
+    quotaPane.setAttribute('aria-labelledby', 'ringside-tip-tab-quota');
+    forecast.bindTabChange(tab => {
+      quotaPane.hidden = tab !== 'quota';
+      if (!tooltip.hidden) positionTooltip();
+    });
+    tooltip.append(forecast.tabBar, quotaPane, forecast.radarRoot, actions);
+  } else {
+    tooltip.append(quotaPane, actions);
+  }
+  if (usage) {
+    if (forecast) quotaPane.append(usage.root);
+    else actions.before(usage.root);
+  }
 
   function renderActions() {
     settingsButton.hidden = !window.__codexRingsideBackground?.togglePanel;
@@ -354,12 +375,13 @@ function installCodexRingsideCard(createUsageView) {
       const meter = element('ringside-meter');
       meter.setAttribute('aria-label', `额度余额：${value.credits.label}`);
       meter.append(balance);
-      card.replaceChildren(meter);
+      card.replaceChildren(meter, ...(forecast ? [forecast.dot] : []));
     } else {
       const rings = value.rings?.length ? value.rings : [{ label: '额度', name: '额度', percent: null, tone: 'muted' }];
-      card.replaceChildren(...rings.map(buildMeter));
+      card.replaceChildren(...rings.map(buildMeter), ...(forecast ? [forecast.dot] : []));
     }
     renderTooltip();
+    forecast?.setQuotaContext(value);
     if (value.stale) usage?.reset();
     if (!tooltip.hidden) {
       usage?.request(value);
@@ -425,6 +447,8 @@ function installCodexRingsideCard(createUsageView) {
     clearTimeout(hoverTimer);
     clearTimeout(hideTimer);
     hoverTimer = null;
+    forecast?.resetTab();
+    quotaPane.hidden = false;
     tooltip.hidden = true;
   }
   function showTooltip() {
@@ -621,6 +645,12 @@ function installCodexRingsideCard(createUsageView) {
     showUsage(stamp, report) {
       if (!value.stale && stamp === String(value.updatedAt)) usage?.receive(stamp, report);
     },
+    updateForecast(next) {
+      forecast?.update(next);
+    },
+    configureForecast(enabled, threshold) {
+      forecast?.configure(enabled, threshold);
+    },
     status() {
       return {
         version: VERSION,
@@ -632,6 +662,7 @@ function installCodexRingsideCard(createUsageView) {
         message: value.message,
         stale: value.stale ?? false,
         updatedAt: value.updatedAt ?? null,
+        forecast: forecast?.status() ?? null,
         cardCount: document.querySelectorAll('#codex-ringside-card').length
       };
     },

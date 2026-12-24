@@ -273,14 +273,14 @@ Missing or expired allowance data is shown as unavailable. Account switches rese
 
 ## Startup safeguards
 
-If only a page or renderer restarts and the debug port remains available, the agent restores the add-on on its next scan. Scans run every five seconds.
+If only a page or renderer restarts and the debug port remains available, the agent immediately schedules a rescan on context reset in addition to its five-second periodic scan.
 
 For ordinary launches, only a new instance discovered within eight seconds is considered. Before handoff it must be the only instance, fully launched, in the foreground, and have received no keyboard, click or scroll input since launch. Its command line must be known with no debug port, port 39222 must be free, and the previous attempt must be over 120 seconds old.
 
-**After a desktop update**, Ringside looks for the same app with a different process ID and build number within 60 seconds of observing the old process disappear. Only that replacement qualifies for two exceptions.
+**After a desktop update or managed soft restart**, Ringside matches the replacement process within three minutes for a build change (or within 60 seconds when a debug-enabled session relaunches with the same build, including across brief process overlaps). That replacement qualifies for update recovery:
 
-- If the new process stays in the background, Ringside can reopen it there once it has finished launching and is at least three seconds old. Ringside does not request focus.
-- System input counters include activity in other apps. During the first eight seconds, Ringside can discount input while another app is in front and the replacement has never shown a window or come forward. Handoff requires at least one second of inactivity. Input after a window appears, the app comes forward, or window visibility becomes unknown cancels the handoff.
+- If the new process stays in the background without ever showing a foreground window, Ringside can reopen it there once it has finished launching and is at least three seconds old, without requesting focus.
+- System input counters include activity in other apps and in-app restart clicks. Ringside discounts input while the replacement has not yet displayed a foreground window and window visibility is known. Foreground handoff still waits for one second of inactivity, and any new input after a foreground window appears (or when visibility is unknown) cancels the handoff. One update recovery is allowed after an initial launch within the 120-second cooldown window (subject to a 10-second minimum gap).
 
 Temporary failures to read arguments, overlapping old/new processes, a retiring port listener and a window still starting are retried until thirty seconds after launch. The native helper checks process changes once per second to catch missed workspace launch notifications. Unchanged state does not spawn additional snapshot processes. In `status`, `startup.desktopUpdate` identifies an update and `startup.shown` records whether Ringside brought the reopened window forward. If startup is skipped or times out, save your work, quit with ⌘Q and reopen the original icon, waiting for the rings before interacting.
 
@@ -309,6 +309,8 @@ The first hover reads usage metadata from JSONL files under `sessions/` and `arc
 When the server supplies an account ID, only matching sessions count. Otherwise only records without an account ID count, and they may span multiple accounts. The panel flags unscoped results and warns when records cannot be read or matched.
 
 Ringside checks only the modification time of `auth.json`. The host CLI makes its own network requests. Automatic updates request the public GitHub release API and assets without account tokens or local settings, paths or images. Use `update --disable` to stop automatic requests.
+
+Global reset forecast reminders are enabled by default and fetch public read-only data from [Codex Forecast](https://codex.lunarwerx.com/) (`/api/v1/forecast`, `/stats`) and [Codex Resets](https://codex-resets.com/zh-CN) (`/api/v1/status`, `/api/v1/resets`, `/zh-CN.md`) at most once every 5 minutes while a host window is connected. No account, prompt or local data is sent. In-UI badges highlight scheduled resets, watch/hint boosts, high probability or recently landed resets without system notifications, and hovering offers a localized Chinese **重置雷达** tab with intervals, reset categories and translated announcements. Turn it off or change the threshold (20%–80%) under Appearance & Layout.
 
 The panel and CLI copy newly selected images to `CodexRingside/user-images` so the agent can use them even if the original moves. The panel may resize large images first. Converted images and wallpapers are cached in `CodexRingside/background`. Images and settings stay on your Mac. See [SECURITY.md](SECURITY.md).
 

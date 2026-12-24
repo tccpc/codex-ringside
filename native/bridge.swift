@@ -80,10 +80,13 @@ func debugPort(_ command: String) -> Int? {
 // AppKit can report "finished" before the host has a window. Only compare owner
 // PIDs during early startup. No screenshots, no window titles read or retained.
 func hasOnscreenWindow(_ app: NSRunningApplication) -> Bool? {
-    guard !app.isActive, let date = app.launchDate, date.timeIntervalSinceNow >= -8,
+    guard let date = app.launchDate, date.timeIntervalSinceNow >= -30,
           let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
               as? [[String: Any]], !windows.isEmpty else { return nil }
-    return windows.contains { $0[kCGWindowOwnerPID as String] as? pid_t == app.processIdentifier }
+    return windows.contains {
+        ($0[kCGWindowOwnerPID as String] as? pid_t) == app.processIdentifier
+            && (($0[kCGWindowLayer as String] as? Int) ?? 0) == 0
+    }
 }
 
 func describe(_ app: NSRunningApplication) -> [String: Any] {
@@ -207,6 +210,7 @@ case "quit":
     guard args.count == 6 || args.count == 7 else { fail("usage: bridge quit <app> <pid> <key> <stamp> [frontmostPid]") }
     // Recheck the foreground decision as well as input immediately before asking to quit.
     let expectedFrontmost = args.count == 7 ? args[6] : args[3]
+    let foregroundQuit = expectedFrontmost == args[3]
     let apps = runningApps(appPath)
     guard apps.count == 1, let app = apps.first, app.isFinishedLaunching,
           String(app.processIdentifier) == args[3], processKey(app) == args[4],
@@ -214,11 +218,12 @@ case "quit":
         emit(["accepted": false, "reason": "client-changed"])
         break
     }
-    guard let frontmost = NSWorkspace.shared.frontmostApplication, String(frontmost.processIdentifier) == expectedFrontmost else {
+    guard let frontmost = NSWorkspace.shared.frontmostApplication,
+          foregroundQuit ? String(frontmost.processIdentifier) == args[3] : frontmost.processIdentifier != app.processIdentifier else {
         emit(["accepted": false, "reason": "foreground-changed"])
         break
     }
-    guard String(inputStamp()) == args[5] else {
+    if foregroundQuit && String(inputStamp()) != args[5] {
         emit(["accepted": false, "reason": "user-input"])
         break
     }

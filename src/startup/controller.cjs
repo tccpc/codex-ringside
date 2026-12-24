@@ -3,7 +3,9 @@
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 const MAX_LAUNCH_AGE_MS = 8000;
 const MAX_STARTUP_WAIT_MS = 30000;
-const UPDATE_GAP_MS = 60000;
+const UPDATE_GAP_MS = 180000;
+const SOFT_RESTART_GAP_MS = 60000;
+const UPDATE_COOLDOWN_MS = 10000;
 const UPDATE_BACKGROUND_GRACE_MS = 3000;
 const UPDATE_IDLE_MS = 1000;
 const QUIT_TIMEOUT_MS = 10000;
@@ -11,8 +13,16 @@ const QUIT_TIMEOUT_MS = 10000;
 // Decides whether a freshly opened Codex may be swapped for one with the debugging port.
 // All side effects go through `adapter`, so every guard below is testable without a real app.
 class StartupController {
-  constructor(adapter, { now = Date.now, sleep = delay, lastAttemptAt = 0, cooldownMs = 120000, allowClientRestart = true } = {}) {
-    Object.assign(this, { adapter, now, sleep, lastAttemptAt, cooldownMs });
+  constructor(adapter, {
+    now = Date.now,
+    sleep = delay,
+    lastAttemptAt = 0,
+    lastUpdateAttemptAt = 0,
+    cooldownMs = 120000,
+    updateCooldownMs = UPDATE_COOLDOWN_MS,
+    allowClientRestart = true
+  } = {}) {
+    Object.assign(this, { adapter, now, sleep, lastAttemptAt, lastUpdateAttemptAt, cooldownMs, updateCooldownMs });
     this.allowClientRestart = allowClientRestart === true;
     this.seen = new Set();
     this.waiting = new Map();
@@ -34,34 +44,60 @@ class StartupController {
     }
   }
 
+  isReplacement(app, previous) {
+    if (!previous || app.key === previous.key || app.pid === previous.pid) return false;
+    if (!(app.launchedAt > previous.launchedAt)) return false;
+    if (!app.bundleID || app.bundleID !== previous.bundleID) return false;
+    const gap = previous.goneAt === null ? 0 : this.now() - previous.goneAt;
+    if (app.build && previous.build && app.build !== previous.build) {
+      return gap >= 0 && gap <= UPDATE_GAP_MS;
+    }
+    // In-app soft restarts and pre-staged updates keep the on-disk CFBundleVersion.
+    // Recover only when the previous instance was already running with a debug port.
+    if (previous.debugPort !== null && app.build && previous.build && app.build === previous.build) {
+      return gap >= 0 && gap <= SOFT_RESTART_GAP_MS;
+    }
+    return false;
+  }
+
   // The updater replaces the bundle on disk before the old process necessarily exits.
-  // Pin its build at first sight, and only match the next unambiguous process.
+  // Pin its build at first sight, keep it across brief process overlaps, and match the replacement.
   observeHost({ apps }) {
     const previous = this.host;
     if (previous && !apps.some(app => app.key === previous.key)) previous.goneAt ??= this.now();
     if (apps.length !== 1) return false;
     const [app] = apps;
     if (app.key !== previous?.key) {
-      const { key, pid, launchedAt, bundleID, build } = app;
-      const updated = previous && pid !== previous.pid && launchedAt > previous.launchedAt
-        && bundleID && bundleID === previous.bundleID && build && previous.build && build !== previous.build
-        && this.now() - previous.goneAt <= UPDATE_GAP_MS;
-      this.host = { key, pid, launchedAt, bundleID, build, desktopUpdate: !!updated };
+      const { key, pid, launchedAt, bundleID, build, debugPort } = app;
+      const desktopUpdate = this.isReplacement(app, previous);
+      this.host = { key, pid, launchedAt, bundleID, build, debugPort, desktopUpdate, goneAt: null };
+    } else {
+      this.host.bundleID ??= app.bundleID;
+      this.host.build ??= app.build;
+      this.host.debugPort ??= app.debugPort;
+      this.host.goneAt = null;
     }
-    this.host.goneAt = null;
     return this.host.desktopUpdate;
   }
 
-  untouched(snapshot, age, launch) {
-    if (snapshot.inputIdleMs >= age) return true;
-    if (!launch.desktopUpdate || !(snapshot.inputIdleMs >= 0) || !Number.isInteger(snapshot.inputStamp)) return false;
-    // The idle clock is system-wide. An update can start while the user is still
-    // working elsewhere. Only discount events sampled while the new app was
-    // still offscreen and behind another app, even if AppKit says it is ready.
-    if (!launch.wasFrontmost && !launch.wasOnscreen && snapshot.frontmostPid > 0 && age <= MAX_LAUNCH_AGE_MS) {
-      launch.earlyStamp = snapshot.inputStamp;
+  // The idle clock is system-wide. An update or soft restart can start while the user is
+  // working in another app, or right after clicking an in-app restart button before the
+  // replacement displays a foreground window. Once a foreground window is shown, any new
+  // input cancels the handoff.
+  untouched(snapshot, age, launch, canDiscountInput) {
+    if (launch.desktopUpdate && snapshot.inputIdleMs >= 0 && Number.isInteger(snapshot.inputStamp)) {
+      if (canDiscountInput) launch.earlyStamp = snapshot.inputStamp;
+      if (launch.earlyStamp === snapshot.inputStamp) return true;
     }
-    return launch.earlyStamp === snapshot.inputStamp;
+    return snapshot.inputIdleMs >= age;
+  }
+
+  inCooldown(desktopUpdate) {
+    const now = this.now();
+    if (!this.lastAttemptAt) return false;
+    if (!desktopUpdate) return now - this.lastAttemptAt < this.cooldownMs;
+    if (now - this.lastAttemptAt < this.updateCooldownMs) return true;
+    return Boolean(this.lastUpdateAttemptAt && now - this.lastUpdateAttemptAt < this.cooldownMs);
   }
 
   async waitForLaunch(app, snapshot, reason) {
@@ -123,14 +159,16 @@ class StartupController {
       // Preserve window history even while two processes overlap. Unknown visibility
       // cannot establish that an input was received before the first window.
       const launch = pending ?? {};
-      launch.desktopUpdate = desktopUpdate;
-      launch.wasFrontmost ||= snapshot.frontmostPid === app.pid;
-      launch.wasOnscreen ||= app.onscreen !== false;
-      if (!timely || !this.untouched(snapshot, age, launch)) {
+      launch.desktopUpdate = Boolean(launch.desktopUpdate || desktopUpdate || this.isReplacement(app, this.host));
+      const foregroundWindow = snapshot.frontmostPid === app.pid && app.onscreen !== false;
+      const canDiscountInput = snapshot.frontmostPid > 0 && app.onscreen !== null
+        && !launch.foregroundWindowSeen && !foregroundWindow;
+      launch.foregroundWindowSeen ||= foregroundWindow;
+      if (!timely || !this.untouched(snapshot, age, launch, canDiscountInput)) {
         this.remember([app]);
         await this.adapter.record('skipped-active-or-background', {
           reason: timely ? 'user-input' : 'launch-window-expired', processKey: app.key,
-          ageMs: age, inputIdleMs: snapshot.inputIdleMs, desktopUpdate
+          ageMs: age, inputIdleMs: snapshot.inputIdleMs, desktopUpdate: launch.desktopUpdate
         });
         continue;
       }
@@ -146,20 +184,23 @@ class StartupController {
     if (!app) return;
     // Give the replacement time to activate. An updater can also leave a new
     // instance in the background indefinitely. Never activate that instance.
-    const backgroundUpdate = desktopUpdate && !this.waiting.get(app.key).wasFrontmost && snapshot.frontmostPid > 0
+    const launch = this.waiting.get(app.key);
+    const isUpdate = Boolean(launch?.desktopUpdate || desktopUpdate);
+    const backgroundUpdate = isUpdate && !launch.foregroundWindowSeen
+      && snapshot.frontmostPid > 0 && snapshot.frontmostPid !== app.pid
       && this.now() - app.launchedAt >= UPDATE_BACKGROUND_GRACE_MS;
     if (!app.argumentsKnown || !app.finishedLaunching || (snapshot.frontmostPid !== app.pid && !backgroundUpdate)) {
       await this.waitForLaunch(app, snapshot, !app.argumentsKnown ? 'arguments-unavailable'
         : !app.finishedLaunching ? 'still-launching' : 'background');
       return;
     }
-    if (desktopUpdate && snapshot.inputIdleMs < UPDATE_IDLE_MS) {
+    if (isUpdate && !backgroundUpdate && snapshot.inputIdleMs < UPDATE_IDLE_MS) {
       await this.waitForLaunch(app, snapshot, 'waiting-for-idle');
       return;
     }
-    if (this.lastAttemptAt && this.now() - this.lastAttemptAt < this.cooldownMs) {
+    if (this.inCooldown(isUpdate)) {
       this.remember([app]);
-      await this.adapter.record('skipped-cooldown', { desktopUpdate });
+      await this.adapter.record('skipped-cooldown', { desktopUpdate: isUpdate });
       return;
     }
     if (await this.adapter.portInUse()) {
@@ -168,14 +209,18 @@ class StartupController {
     }
     // Remember attempted and rejected processes, so a running window is never revisited later.
     this.remember([app]);
-    await this.handoff(app, snapshot, desktopUpdate);
+    await this.handoff(app, snapshot, isUpdate);
   }
 
   async handoff(app, snapshot, desktopUpdate) {
     if (this.stopped) return;
     // The receipt must be durable before quitting, so a crash here cannot become a restart loop.
-    this.lastAttemptAt = this.now();
-    await this.adapter.record('attempt', { lastAttemptAt: this.lastAttemptAt, processKey: app.key, desktopUpdate });
+    const attemptedAt = this.now();
+    this.lastAttemptAt = attemptedAt;
+    if (desktopUpdate) this.lastUpdateAttemptAt = attemptedAt;
+    const attemptDetails = { lastAttemptAt: this.lastAttemptAt, processKey: app.key, desktopUpdate };
+    if (this.lastUpdateAttemptAt) attemptDetails.lastUpdateAttemptAt = this.lastUpdateAttemptAt;
+    await this.adapter.record('attempt', attemptDetails);
     if (this.stopped) return;
 
     const quit = await this.adapter.quit(app, snapshot.inputStamp, snapshot.frontmostPid);

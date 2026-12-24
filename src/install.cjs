@@ -178,8 +178,14 @@ async function install(options = {}) {
         const value = readJson(path.join(location.installDir, 'state.json'))?.lastAttemptAt;
         return Number.isFinite(value) ? value : 0;
       }));
+      const updateCooldown = Math.max(...locations.map(location => {
+        const value = readJson(path.join(location.installDir, 'state.json'))?.lastUpdateAttemptAt;
+        return Number.isFinite(value) ? value : 0;
+      }));
       writeJson(path.join(stage, 'settings.json'), settings);
-      writeJson(path.join(stage, 'state.json'), { lastAttemptAt: cooldown });
+      writeJson(path.join(stage, 'state.json'), updateCooldown
+        ? { lastAttemptAt: cooldown, lastUpdateAttemptAt: updateCooldown }
+        : { lastAttemptAt: cooldown });
       fs.rmSync(current.installDir, { recursive: true, force: true });
       fs.renameSync(stage, current.installDir);
       fs.mkdirSync(current.logDir, { recursive: true, mode: 0o700 });

@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { createPanelHandler } = require('../src/agent.cjs');
-const { assertLoopback, buildBootstrapScript, isMainWindow } = require('../src/cdp.cjs');
+const { RendererInjector, assertLoopback, buildBootstrapScript, isMainWindow } = require('../src/cdp.cjs');
 const { LABEL, agentConfig, paths, plistXml, trashItems } = require('../src/launchd.cjs');
 
 test('CDP only accepts loopback WebSockets on the expected port', () => {
@@ -33,6 +33,19 @@ test('only app windows count as main windows', () => {
 
 test('the bootstrap script is valid JavaScript', () => {
   assert.doesNotThrow(() => new Function(buildBootstrapScript()));
+});
+
+test('RendererInjector coalesces window reload invalidations and stops cleanly', async () => {
+  let invalidated = 0;
+  const injector = new RendererInjector({ onInvalidate: () => { invalidated++; } });
+  injector.scheduleInvalidate();
+  injector.scheduleInvalidate();
+  await new Promise(resolve => setTimeout(resolve, 220));
+  assert.equal(invalidated, 1);
+  injector.stop();
+  injector.scheduleInvalidate();
+  await new Promise(resolve => setTimeout(resolve, 200));
+  assert.equal(invalidated, 1);
 });
 
 test('selecting the current image finishes the picker without sending a duplicate background', async () => {

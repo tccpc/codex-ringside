@@ -6,6 +6,7 @@ const { BackgroundStore, createPanelReceiver, readScreens } = require('./backgro
 const { CDP_PORT, RendererInjector } = require('./cdp.cjs');
 const { createEffortService } = require('./effort-service.cjs');
 const { formatUsage, unavailable } = require('./limits.cjs');
+const { createResetForecastService } = require('./reset-forecast.cjs');
 const { authFile, resolveCodexBin } = require('./resolve.cjs');
 const { createUsageReader } = require('./usage.cjs');
 const { version } = require('../package.json');
@@ -41,10 +42,20 @@ function createPanelHandler(background) {
   };
 }
 
-async function runAgent({ appPath, root, signal }) {
-  const injector = new RendererInjector({ port: CDP_PORT });
+async function runAgent({ appPath, root, signal, onQuickScan }) {
+  let requestRescan = () => {};
+  const injector = new RendererInjector({ port: CDP_PORT, onInvalidate: () => requestRescan([50, 600]) });
   injector.currentValue = { rings: [], message: '正在读取 Codex 剩余额度' };
   const background = new BackgroundStore({ root, readScreens: () => readScreens(root, appPath) });
+  const forecast = createResetForecastService({
+    onUpdate: snapshot => injector.updateForecast(snapshot).catch(() => {}),
+    log
+  });
+  const syncForecastConfig = () => forecast.configure({
+    enabled: background.config.resetForecast !== false,
+    threshold: background.config.resetForecastThreshold ?? 40
+  });
+  syncForecastConfig();
   const effort = createEffortService({
     config: () => seenAuth === authStamp() ? background.config : {},
     publish: models => injector.setEffortModels(models)
@@ -59,6 +70,12 @@ async function runAgent({ appPath, root, signal }) {
   let connected = false;
   let seenAuth = authStamp();
   let ticking = false;
+  let queuedTick = false;
+  const quickTimers = new Set();
+  const clearQuickTimers = () => {
+    for (const id of quickTimers) clearTimeout(id);
+    quickTimers.clear();
+  };
 
   const dropClient = () => {
     effort.reset();
@@ -156,6 +173,7 @@ async function runAgent({ appPath, root, signal }) {
       .then(job)
       .then(next => {
         if (!next) return;
+        syncForecastConfig();
         if (client?.rateLimits) effort.sync(client);
         return injector.setBackground(next);
       })
@@ -165,21 +183,47 @@ async function runAgent({ appPath, root, signal }) {
   injector.onPanelMessage = (text, notify) => queueBackground(() => handlePanelMessage(text, notify));
 
   async function tick() {
-    if (ticking || signal.aborted) return;
+    if (signal.aborted) return;
+    if (ticking) {
+      queuedTick = true;
+      return;
+    }
     ticking = true;
     try {
-      await scan();
-      checkAccount();
-      readUsage().catch(() => {});
-      if (injector.sessions.size > 0) queueBackground(() => background.refresh());
+      do {
+        queuedTick = false;
+        await scan();
+        checkAccount();
+        readUsage().catch(() => {});
+        if (injector.sessions.size > 0) {
+          forecast.tick().catch(() => {});
+          queueBackground(() => background.refresh());
+        }
+      } while (queuedTick && !signal.aborted);
     } finally {
       ticking = false;
     }
   }
 
+  requestRescan = (delays = [50, 600], untilConnected = false) => {
+    if (signal.aborted) return;
+    clearQuickTimers();
+    for (const ms of delays) {
+      const id = setTimeout(() => {
+        quickTimers.delete(id);
+        if (signal.aborted || (untilConnected && injector.sessions.size > 0)) return;
+        tick().catch(() => {});
+      }, ms);
+      quickTimers.add(id);
+    }
+  };
+  onQuickScan?.(() => requestRescan([350, 800, 1400, 2200, 3200, 4500], true));
+
   const timer = setInterval(() => tick().catch(() => {}), SCAN_MS);
   signal.addEventListener('abort', () => {
     clearInterval(timer);
+    clearQuickTimers();
+    forecast.stop();
     dropClient();
     injector.stop();
   }, { once: true });
@@ -198,7 +242,8 @@ async function main() {
   const abort = new AbortController();
   log(`codex-ringside ${version} started`);
 
-  const watcher = startWatcher({ root, settings, log });
+  let quickScan = null;
+  const watcher = startWatcher({ root, settings, log, onReopen: () => quickScan?.() });
   const shutdown = () => {
     abort.abort();
     watcher.stop();
@@ -208,7 +253,7 @@ async function main() {
   process.once('SIGTERM', shutdown);
 
   startAutoUpdater({ root, signal: abort.signal, log });
-  await runAgent({ appPath: settings.app, root, signal: abort.signal });
+  await runAgent({ appPath: settings.app, root, signal: abort.signal, onQuickScan: fn => { quickScan = fn; } });
   await watcher.exited;
 }
 

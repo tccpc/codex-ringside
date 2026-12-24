@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.8.0 (2026-12-23)
+
+### 全站重置预测雷达、浏览器背景护盾与更新恢复加固
+
+- **全站重置预测与纯中文雷达（默认开启）**：后台每 5 分钟匿名读取公开的 Codex Forecast 与 Codex Resets 数据，不发送账号、对话或本机信息。悬停侧栏额度圆环即可查看重置概率摘要条与「重置雷达」Tab，展示未来 24 小时 / 6 小时概率及置信区间、官方定时预告倒计时、纯中文状态总结、近期中位间隔进度条、带「常规重置 / 重置卡」分类标签的简体中文公告译文（悬停可看原文）与双来源外链。出现官方预告、前兆线索/暗示、高概率（默认阈值 40%，可在「外观与布局」调整为 20%–80% 或关闭）或刚完成重置时，侧栏圆环右上角亮起脉冲状态角标并结合剩余额度给出中文建议。仅使用界面内视觉变化，不弹 Toast 或系统通知。
+- **内置浏览器与 Webview 背景护盾**：自定义背景现会自动识别内置浏览器侧栏、主内容区及内嵌 Webview，保留其原生不透明底色并同步窗口尺寸与圆角变化。
+- **桌面端更新与软重启恢复加固**：增强应用更新或短时软重启后的接管匹配（含窗口可见性检测、后台恢复冷却与防误触保护），并在页面或渲染上下文重置时立即触发快速重扫，减少插件短暂失联。
+
+### Global reset forecast radar, browser surface shields and recovery hardening
+
+- **Global reset forecast and localized Chinese radar (enabled by default)**: Fetches public read-only data from Codex Forecast and Codex Resets at most every 5 minutes without sending account, prompt or local data. Hovering the sidebar rings shows a compact summary strip and a **重置雷达** tab with 24h/6h probabilities and intervals, scheduled reset countdowns, localized Chinese status summaries, median interval progress, categorized Chinese announcement translations (original text on hover) and safe source links. In-UI pulsing corner badges highlight scheduled resets, watch/hint boosts, high probability (default 40%, configurable 20%–80% or off under Appearance & Layout) or recently landed resets with quota-aware tips. Visual only—no toasts or system notifications.
+- **Browser and webview surface shields**: Custom backgrounds now preserve native opaque surfaces behind embedded browser panels and webviews while tracking resizes and corner radii.
+- **Desktop update and soft-restart recovery hardening**: Improved post-update and brief relaunch matching (including normal-layer onscreen window checks, separate update cooldowns and stricter focus/input guards) plus immediate quick rescans on renderer context resets.
+
 ## 0.7.2 (2026-12-14)
 
 ### 恢复桌面端更新后的模型快捷栏

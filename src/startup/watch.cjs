@@ -26,14 +26,14 @@ function portInUse(port = CDP_PORT) {
 function readState(file) {
   try {
     const state = JSON.parse(fs.readFileSync(file, 'utf8'));
-    return Number.isFinite(state.lastAttemptAt ?? 0) ? state : {};
+    return Number.isFinite(state.lastAttemptAt ?? 0) && Number.isFinite(state.lastUpdateAttemptAt ?? 0) ? state : {};
   } catch (error) {
     if (error.code === 'ENOENT') return {};
     throw error;
   }
 }
 
-function startWatcher({ root, settings, log }) {
+function startWatcher({ root, settings, log, onReopen }) {
   const bridgePath = path.join(root, 'bridge');
   const stateFile = path.join(root, 'state.json');
   const abort = new AbortController();
@@ -54,16 +54,20 @@ function startWatcher({ root, settings, log }) {
     portInUse,
     async record(event, details = {}) {
       // Keep the cooldown receipt, but do not show reasons left over from a previous event.
-      state = { lastAttemptAt: state.lastAttemptAt || 0, ...details, event, updatedAt: Date.now() };
+      const base = { lastAttemptAt: state.lastAttemptAt || 0 };
+      if (state.lastUpdateAttemptAt) base.lastUpdateAttemptAt = state.lastUpdateAttemptAt;
+      state = { ...base, ...details, event, updatedAt: Date.now() };
       const temp = `${stateFile}.tmp`;
       fs.writeFileSync(temp, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
       fs.renameSync(temp, stateFile);
       log(`startup: ${event}${details.reason ? ` (${details.reason})` : ''}${details.desktopUpdate ? ' [desktop-update]' : ''}`);
+      if (event === 'reopened') onReopen?.();
     }
   };
 
   const controller = new StartupController(adapter, {
     lastAttemptAt: state.lastAttemptAt || 0,
+    lastUpdateAttemptAt: state.lastUpdateAttemptAt || 0,
     allowClientRestart: settings.allowClientRestart
   });
 

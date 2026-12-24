@@ -1,14 +1,18 @@
 // Runs inside the Codex renderer. Must stay self-contained: cdp.cjs injects this file as text.
 function installCodexRingsideBackground() {
-  const VERSION = 25;
+  const VERSION = 28;
   const KEY = '__codexRingsideBackground';
   const ATTRIBUTE = 'data-ringside-background';
   const PAGE_LAYER = 'data-ringside-page-layer';
+  const BROWSER_REGION = 'data-ringside-browser-region';
   const MAC_BACKDROP = 'body > .macos-window-backdrop';
   const OPAQUE = 'data-ringside-native-opaque';
   const SWEEP_MS = 250;
   const SWEEP_POINTS = [0.25, 0.5, 0.75];
-  const UNTOUCHED = '.xterm, pre, code, webview, iframe, canvas, video';
+  const BROWSER_CONTENT = '[data-browser-sidebar-chrome-expanded], [data-browser-sidebar-primary-focus-target], [data-new-tab-scroll-root], [data-codex-cloud-browser]';
+  const BROWSER_WEBVIEW = '[data-browser-sidebar-webview], webview';
+  const BROWSER_HOST_ROOT = '[data-embedded-frame-host-root], [data-browser-host-root]';
+  const UNTOUCHED = `.xterm, pre, code, webview, iframe, canvas, video, ${BROWSER_CONTENT}, [${BROWSER_REGION}]`;
   const TRACK_MS = 100;
   const SEND_DELAY_MS = 300;
   const FALLBACK_BLUR = 40;
@@ -64,7 +68,8 @@ function installCodexRingsideBackground() {
   backdrop.hidden = true;
   const base = element('ringside-backdrop-base');
   const picture = element('ringside-backdrop-image');
-  backdrop.append(base, picture);
+  const shields = element('ringside-backdrop-shields');
+  backdrop.append(base, picture, shields);
 
   const panel = element('');
   panel.id = 'codex-ringside-panel';
@@ -82,6 +87,7 @@ function installCodexRingsideBackground() {
     theme: 'M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18Zm0 0v18M15 7v10M18 10v4',
     image: 'M5 3h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2V5q0-2 2-2ZM3 17l5-5 4 4 5-6 4 5M10 8a1.5 1.5 0 1 1-3 0 1.5 1.5 0 1 1 3 0Z',
     tabs: 'M4 4h16q2 0 2 2v12q0 2-2 2H4q-2 0-2-2V6q0-2 2-2ZM2 14h20M9 14v6M15 14v6',
+    radar: 'M12 12m-2 0a2 2 0 1 0 4 0a2 2 0 1 0-4 0M16.2 7.8a6 6 0 0 1 0 8.4M7.8 16.2a6 6 0 0 1 0-8.4M19.1 4.9a10 10 0 0 1 0 14.2M4.9 19.1a10 10 0 0 1 0-14.2',
     down: 'm6 9 6 6 6-6',
     fast: 'm9 5 7 7-7 7',
     ultrafast: 'm4 5 7 7-7 7m9-14 7 7-7 7'
@@ -239,6 +245,22 @@ function installCodexRingsideBackground() {
   ], mode => setTaskTabs({ ...config.taskTabs, mode }));
   const taskSettings = element('ringside-group');
   taskSettings.append(sectionTitle('底部任务栏 · 项目分组', 'tabs'), taskModes.group);
+
+  const forecastSection = element('ringside-section');
+  const forecastSwitch = settingSwitch('全站重置预测提醒', 'radar', () => {
+    adjust({ resetForecast: config.resetForecast === false });
+    flush();
+  });
+  const forecastOptions = element('ringside-group');
+  const forecastThresholdField = field('高概率提醒阈值', 'resetForecastThreshold', 20, 80, '%');
+  forecastThresholdField.input.step = '5';
+  const forecastHint = element('ringside-effort-hint',
+    '默认开启。每 5 分钟匿名读取公开的 Codex Forecast 与 Codex Resets 只读接口，不发送账号或本机数据。检测到官方预告、前兆暗示、高概率或刚重置时，侧栏圆环会显示状态角标。');
+  forecastHint.id = 'ringside-forecast-hint';
+  forecastSwitch.setAttribute('aria-describedby', forecastHint.id);
+  forecastThresholdField.input.setAttribute('aria-describedby', forecastHint.id);
+  forecastOptions.append(forecastThresholdField.wrapper, forecastHint);
+  forecastSection.append(forecastSwitch, forecastOptions);
 
   function resetOptions(select, ...options) {
     if (CUSTOM_SELECT) {
@@ -498,7 +520,7 @@ function installCodexRingsideBackground() {
   const pickMissingImage = button('ringside-action', '选择图片', () => fileInput.click());
   const backgrounds = element('ringside-group');
   backgrounds.append(sectionTitle('背景', 'image'), sources.group, pickMissingImage, imageControls, effectControls, hint);
-  appearance.append(themeControls, quickSettings, backgrounds, taskSettings, fileInput);
+  appearance.append(themeControls, quickSettings, backgrounds, taskSettings, forecastSection, fileInput);
 
   const style = element('', null, 'style');
   style.id = 'codex-ringside-background-style';
@@ -519,6 +541,14 @@ function installCodexRingsideBackground() {
       --color-background-panel: color-mix(in srgb, var(--color-surface, #fff) 72%, transparent);
     }
     html[${ATTRIBUTE}] [data-app-shell-main-surface] [style*="--color-background-panel"] { backdrop-filter: blur(20px); }
+    html[${ATTRIBUTE}] [${BROWSER_REGION}],
+    html[${ATTRIBUTE}] [data-app-shell-main-surface] [${BROWSER_REGION}],
+    html[${ATTRIBUTE}] [data-app-shell-main-surface] [${BROWSER_REGION}] [class~="electron:bg-surface"] {
+      background-color: var(--color-surface, #fff) !important;
+      --color-background-panel: var(--color-surface, #fff);
+      --app-shell-panel-background: var(--color-surface, #fff);
+    }
+    html[${ATTRIBUTE}] [data-app-shell-main-surface] [${BROWSER_REGION}] [style*="--color-background-panel"] { backdrop-filter: none; }
     /* A clip-path stops backdrop-filter at this element, and the picture sits behind it. */
     html[${ATTRIBUTE}] [data-app-shell-main-surface] { clip-path: none !important; }
     html[${ATTRIBUTE}] [class*="_MainContentTopFade_"],
@@ -529,6 +559,8 @@ function installCodexRingsideBackground() {
     #codex-ringside-backdrop .ringside-backdrop-base { position: absolute; inset: 0; background: var(--color-surface, #fff); }
     #codex-ringside-backdrop[${OPAQUE}] .ringside-backdrop-base { opacity: 1 !important; }
     #codex-ringside-backdrop .ringside-backdrop-image { position: absolute; }
+    #codex-ringside-backdrop .ringside-backdrop-shields { position: absolute; inset: 0; }
+    #codex-ringside-backdrop .ringside-backdrop-shield { position: absolute; background: var(--color-surface, #fff); }
     html[${ATTRIBUTE}="glass"] #codex-ringside-backdrop:not([${OPAQUE}]) .ringside-backdrop-image { display: none; }
     ${ringsidePanelStyle()}
     #codex-ringside-panel .ringside-frame {
@@ -567,6 +599,10 @@ function installCodexRingsideBackground() {
   let drag = null;
   let sweepTimer = null;
   let lastSweep = 0;
+  let browserSyncFrame = null;
+  let browserRegions = new Set();
+  let browserObserved = new Set();
+  let browserStyleTargets = new Set();
   let themeAccess = null;
   let theme = null;
   let nativeBackdrop;
@@ -685,6 +721,215 @@ function installCodexRingsideBackground() {
     }
   }
 
+  const mainSurface = () => [...document.querySelectorAll('[data-app-shell-main-surface]')]
+    .find(node => node.getBoundingClientRect().width > 0) ?? null;
+
+  function visibleRect(node) {
+    if (!node?.isConnected || node.closest('[hidden], [inert], [aria-hidden="true"]')) return null;
+    const rect = node.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    if (rect.right <= 0 || rect.bottom <= 0 || rect.left >= innerWidth || rect.top >= innerHeight) return null;
+    const style = getComputedStyle(node);
+    if (style.display === 'none' || style.visibility === 'hidden') return null;
+    for (let current = node; current && current !== document.body; current = current.parentElement) {
+      if (Number.parseFloat(getComputedStyle(current).opacity) <= 0.01) return null;
+    }
+    return rect;
+  }
+
+  function intersectRect(a, b) {
+    const left = Math.max(a.left, b.left);
+    const top = Math.max(a.top, b.top);
+    const right = Math.min(a.right, b.right);
+    const bottom = Math.min(a.bottom, b.bottom);
+    if (right <= left || bottom <= top) return null;
+    return { left, top, right, bottom, width: right - left, height: bottom - top };
+  }
+
+  function pruneNestedRects(rects) {
+    const viewport = { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
+    const clipped = rects.map(rect => intersectRect(rect, viewport)).filter(Boolean);
+    return clipped.filter((rect, index) => !clipped.some((other, otherIndex) =>
+      otherIndex !== index
+      && other.left <= rect.left + 0.5
+      && other.top <= rect.top + 0.5
+      && other.right >= rect.right - 0.5
+      && other.bottom >= rect.bottom - 0.5
+      && (otherIndex < index
+        || other.left < rect.left - 0.5
+        || other.top < rect.top - 0.5
+        || other.right > rect.right + 0.5
+        || other.bottom > rect.bottom + 0.5)
+    ));
+  }
+
+  function shieldRadius(rect, surface, surfaceRect) {
+    if (!surface || !surfaceRect) return '0px';
+    const surfaceStyle = getComputedStyle(surface);
+    const top = Math.abs(rect.top - surfaceRect.top) < 2;
+    const right = Math.abs(rect.right - surfaceRect.right) < 2;
+    const bottom = Math.abs(rect.bottom - surfaceRect.bottom) < 2;
+    const left = Math.abs(rect.left - surfaceRect.left) < 2;
+    return [
+      top && left ? surfaceStyle.borderTopLeftRadius : '0px',
+      top && right ? surfaceStyle.borderTopRightRadius : '0px',
+      bottom && right ? surfaceStyle.borderBottomRightRadius : '0px',
+      bottom && left ? surfaceStyle.borderBottomLeftRadius : '0px'
+    ].join(' ');
+  }
+
+  function clearBrowserRegions() {
+    for (const node of browserRegions) node.removeAttribute(BROWSER_REGION);
+    browserRegions.clear();
+    shields.replaceChildren();
+    if (browserObserved.size) {
+      browserResizeObserver.disconnect();
+      browserObserved.clear();
+    }
+    if (browserStyleTargets.size) {
+      browserStyleObserver.disconnect();
+      browserStyleTargets.clear();
+    }
+  }
+
+  // Browser panels and embedded webviews must stay on the native solid surface, even when dimmed or animated.
+  function syncBrowserRegions() {
+    if (disposed || !root.hasAttribute(ATTRIBUTE)) {
+      clearBrowserRegions();
+      return;
+    }
+    const surface = mainSurface();
+    const surfaceRect = surface?.getBoundingClientRect() ?? null;
+    const nextRegions = new Set();
+    const nextObserved = new Set();
+    const nextStyleTargets = new Set();
+    const rects = [];
+    if (surface) nextObserved.add(surface);
+    for (const host of document.querySelectorAll(BROWSER_HOST_ROOT)) nextStyleTargets.add(host);
+
+    const addRegion = node => {
+      const rect = visibleRect(node);
+      if (!rect) return null;
+      nextRegions.add(node);
+      nextObserved.add(node);
+      rects.push(rect);
+      return rect;
+    };
+
+    let hasRightPanelBrowser = false;
+    let hasMainPanelBrowser = false;
+    let rightPanelRect = null;
+    for (const node of document.querySelectorAll(BROWSER_CONTENT)) {
+      const rect = visibleRect(node);
+      if (!rect) continue;
+      const rightPanel = node.closest('aside[data-app-shell-focus-area="right-panel"]');
+      if (rightPanel) {
+        const panelRect = addRegion(rightPanel);
+        if (!panelRect) continue;
+        hasRightPanelBrowser = true;
+        rightPanelRect = panelRect;
+        nextStyleTargets.add(rightPanel);
+      } else {
+        rects.push(rect);
+        if (node.closest('[data-app-shell-focus-area="main"]')) hasMainPanelBrowser = true;
+      }
+      nextRegions.add(node);
+      nextObserved.add(node);
+      const panelNode = node.closest('[role="tabpanel"][data-app-shell-tab-panel-controller]');
+      if (panelNode && visibleRect(panelNode)) {
+        nextRegions.add(panelNode);
+        nextObserved.add(panelNode);
+      }
+    }
+
+    for (const node of document.querySelectorAll(BROWSER_WEBVIEW)) {
+      if (node.tagName === 'WEBVIEW' && node.closest('[data-browser-sidebar-webview]')) continue;
+      const rect = visibleRect(node);
+      if (!rect) continue;
+      nextObserved.add(node);
+      const focusArea = node.getAttribute('data-app-shell-focus-area');
+      const isRightPanelWebview = focusArea === 'right-panel';
+      if (isRightPanelWebview) hasRightPanelBrowser = true;
+      else if (focusArea === 'main') hasMainPanelBrowser = true;
+      const clipBox = (isRightPanelWebview && rightPanelRect)
+        || (node.closest('[data-browser-host-root]') ? surfaceRect : null);
+      const box = clipBox ? intersectRect(rect, clipBox) : rect;
+      if (box) rects.push(box);
+    }
+
+    if (hasRightPanelBrowser) {
+      const scope = surface ?? document;
+      for (const node of scope.querySelectorAll('[data-app-shell-focus-area="right-panel"]')) {
+        if (addRegion(node) && node.tagName === 'ASIDE') nextStyleTargets.add(node);
+      }
+    }
+    if (hasMainPanelBrowser) {
+      const scope = surface ?? document;
+      for (const node of scope.querySelectorAll('[data-app-shell-main-titlebar] [data-app-shell-focus-area="main"]')) {
+        addRegion(node);
+      }
+    }
+
+    let removedRegion = false;
+    for (const node of browserRegions) {
+      if (!nextRegions.has(node)) {
+        node.removeAttribute(BROWSER_REGION);
+        removedRegion = true;
+      }
+    }
+    for (const node of nextRegions) {
+      if (!node.hasAttribute(BROWSER_REGION)) node.setAttribute(BROWSER_REGION, '');
+    }
+    browserRegions = nextRegions;
+
+    if (browserRegions.size) {
+      for (const node of document.querySelectorAll(`[${PAGE_LAYER}]`)) {
+        if (node.closest(`[${BROWSER_REGION}]`) || node.querySelector(`[${BROWSER_REGION}]`)) {
+          node.removeAttribute(PAGE_LAYER);
+        }
+      }
+    }
+
+    const boxes = pruneNestedRects(rects);
+    while (shields.children.length > boxes.length) shields.lastChild.remove();
+    while (shields.children.length < boxes.length) shields.append(element('ringside-backdrop-shield'));
+    for (const [index, box] of boxes.entries()) {
+      const node = shields.children[index];
+      const nextStyle = `left: ${box.left}px; top: ${box.top}px; width: ${box.width}px; height: ${box.height}px;`
+        + ` border-radius: ${shieldRadius(box, surface, surfaceRect)};`;
+      if (node.style.cssText !== nextStyle) node.style.cssText = nextStyle;
+    }
+
+    const sameSet = (a, b) => a.size === b.size && [...a].every(item => b.has(item));
+    if (!sameSet(browserObserved, nextObserved)) {
+      browserResizeObserver.disconnect();
+      browserObserved = nextObserved;
+      for (const node of browserObserved) browserResizeObserver.observe(node);
+    }
+    if (!sameSet(browserStyleTargets, nextStyleTargets)) {
+      browserStyleObserver.disconnect();
+      browserStyleTargets = nextStyleTargets;
+      for (const node of browserStyleTargets) {
+        const isHostRoot = node.matches(BROWSER_HOST_ROOT);
+        browserStyleObserver.observe(node, {
+          subtree: isHostRoot,
+          childList: isHostRoot,
+          attributes: true,
+          attributeFilter: ['style', 'class', 'data-app-shell-focus-area']
+        });
+      }
+    }
+    if (removedRegion) scheduleSweep();
+  }
+
+  function scheduleBrowserSync() {
+    if (disposed || browserSyncFrame !== null) return;
+    browserSyncFrame = requestAnimationFrame(() => {
+      browserSyncFrame = null;
+      syncBrowserRegions();
+    });
+  }
+
   // Every page paints its own full-size layer. Square corners and no border tell it from a card.
   function isPageLayer(node, area) {
     const style = getComputedStyle(node);
@@ -694,15 +939,16 @@ function installCodexRingsideBackground() {
       && style.borderTopWidth === '0px'
       && rect.width >= area.width * 0.4
       && rect.height >= area.height * 0.6
-      && !node.closest(UNTOUCHED);
+      && !node.closest(UNTOUCHED)
+      && !node.querySelector(`[${BROWSER_REGION}]`);
   }
 
   function sweepPageLayers() {
     sweepTimer = null;
     lastSweep = performance.now();
     if (disposed || !root.hasAttribute(ATTRIBUTE)) return;
-    const surface = [...document.querySelectorAll('[data-app-shell-main-surface]')]
-      .find(node => node.getBoundingClientRect().width > 0);
+    syncBrowserRegions();
+    const surface = mainSurface();
     if (!surface) return;
     const area = surface.getBoundingClientRect();
     for (const share of SWEEP_POINTS) {
@@ -733,6 +979,7 @@ function installCodexRingsideBackground() {
     base.style.opacity = String(source === 'glass' ? 1 - config.transparency / 100 : GLASS_FLOOR);
     layoutPicture();
     syncTracking();
+    syncBrowserRegions();
     scheduleSweep();
   }
 
@@ -966,6 +1213,12 @@ function installCodexRingsideBackground() {
     for (const [mode, node] of taskModes.buttons) {
       node.setAttribute('aria-checked', String(mode === (config.taskTabs?.mode ?? 'active')));
     }
+    const forecastOn = config.resetForecast !== false;
+    forecastSwitch.setAttribute('aria-checked', String(forecastOn));
+    forecastOptions.hidden = !forecastOn;
+    const threshold = config.resetForecastThreshold ?? 40;
+    forecastThresholdField.input.value = String(threshold);
+    forecastThresholdField.output.textContent = `${threshold}%`;
     renderEffortSettings();
     const imageReady = hasImage();
     pickMissingImage.hidden = source !== 'image' || imageReady;
@@ -996,6 +1249,7 @@ function installCodexRingsideBackground() {
   }
 
   function render() {
+    window.__codexRingsideCard?.configureForecast?.(config.resetForecast !== false, config.resetForecastThreshold ?? 40);
     window.__ringsideTaskTabs?.configure(config.taskTabs);
     window.__ringsideQuickPicker?.configure(config.quickPicker !== false, config.compactModelButton !== false,
       config.quickPickerLayout ?? 'effort', getQuickPickerModels());
@@ -1326,6 +1580,7 @@ function installCodexRingsideBackground() {
   };
   const onResize = () => {
     layoutPicture();
+    scheduleBrowserSync();
     scheduleSweep();
     if (!panel.hidden) renderPanel();
   };
@@ -1338,6 +1593,8 @@ function installCodexRingsideBackground() {
     if (!panel.hidden) renderPanel();
   }
   const opaqueObserver = new MutationObserver(renderNativeGlass);
+  const browserResizeObserver = new ResizeObserver(scheduleBrowserSync);
+  const browserStyleObserver = new MutationObserver(scheduleBrowserSync);
   function watchNativeBackdrop() {
     const next = document.querySelector(MAC_BACKDROP);
     if (next === nativeBackdrop) return;
@@ -1348,7 +1605,10 @@ function installCodexRingsideBackground() {
     renderNativeGlass();
   }
   const pageObserver = new MutationObserver(records => {
-    if (records.some(({ target }) => target === document.body || target === root)) watchNativeBackdrop();
+    const external = records.filter(({ target }) => !backdrop.contains(target) && !panel.contains(target));
+    if (!external.length) return;
+    if (external.some(({ target }) => target === document.body || target === root)) watchNativeBackdrop();
+    scheduleBrowserSync();
     scheduleSweep();
   });
 
@@ -1361,13 +1621,15 @@ function installCodexRingsideBackground() {
   document.addEventListener('pointerdown', onPointerDown, true);
   document.addEventListener('keydown', onKeyDown);
   window.addEventListener('resize', onResize);
-  pageObserver.observe(root, { childList: true, subtree: true });
+  pageObserver.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-hidden', 'inert', 'hidden'] });
 
   window[KEY] = {
     version: VERSION,
     place,
     notify,
     getTaskTabs: () => config.taskTabs,
+    getResetForecast: () => config.resetForecast !== false,
+    getResetForecastThreshold: () => config.resetForecastThreshold ?? 40,
     getQuickPicker: () => config.quickPicker !== false,
     getQuickPickerLayout: () => config.quickPickerLayout ?? 'effort',
     getQuickPickerModels,
@@ -1386,6 +1648,10 @@ function installCodexRingsideBackground() {
       if (!panel.hidden) return closePanel({ returnFocus: true });
       openPanel(target, section);
       if (section === 'tasks') taskModes.buttons.get(config.taskTabs?.mode ?? 'active')?.focus();
+      if (section === 'forecast') {
+        forecastSwitch.scrollIntoView?.({ block: 'nearest' });
+        forecastSwitch.focus();
+      }
     },
     state() {
       return { key: payload?.key ?? null, images: [...images.keys()] };
@@ -1426,9 +1692,13 @@ function installCodexRingsideBackground() {
       cancelPending();
       clearInterval(trackTimer);
       clearTimeout(sweepTimer);
+      if (browserSyncFrame !== null) cancelAnimationFrame(browserSyncFrame);
       opaqueObserver.disconnect();
+      browserResizeObserver.disconnect();
+      browserStyleObserver.disconnect();
       pageObserver.disconnect();
       for (const node of document.querySelectorAll(`[${PAGE_LAYER}]`)) node.removeAttribute(PAGE_LAYER);
+      for (const node of document.querySelectorAll(`[${BROWSER_REGION}]`)) node.removeAttribute(BROWSER_REGION);
       document.removeEventListener('pointerdown', onPointerDown, true);
       document.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('resize', onResize);

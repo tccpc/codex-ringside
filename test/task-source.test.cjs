@@ -70,6 +70,68 @@ test('a hidden copy cannot keep a completed thread running in either DOM order',
   }
 });
 
+function foldedRecent(id, bindings) {
+  const catalogReader = { appScope: { node: { familyBindings: bindings } } };
+  const section = metadata({ data: { history: { catalog: { catalogReader } } } });
+  const row = recent(id, 'working', { key: id, pendingThreadStart: { status: 'creating' } });
+  const attr = row.getAttribute;
+  row.getAttribute = key => key === 'data-app-action-sidebar-thread-host-id' ? 'local' : attr(key);
+  row.closest = selector => selector.includes('data-app-action-sidebar-section-collapsed') ? section : null;
+  return row;
+}
+
+test('a lone frozen creation row follows the live thread through completion, read and restart', () => {
+  const key = 'local:client-new-thread:one';
+  const summary = { hostId: 'local', conversationId: 'real', threadRuntimeStatus: { type: 'active' }, hasUnreadTurn: false };
+  const item = { key, kind: 'local', summary };
+  const value = { subs: {}, last: item };
+  const family = new Map([[key, { value }]]);
+  const bindings = new Map([['other', new Map()], ['recents', family]]);
+  const row = foldedRecent(key, bindings);
+  const doc = sidebar([], [row]);
+  const states = () => read(doc).flatMap(group => group.tasks.map(task => task.state));
+  assert.deepEqual(states(), ['running']);
+  summary.threadRuntimeStatus = { type: 'idle' };
+  summary.hasUnreadTurn = true;
+  assert.deepEqual(states(), ['review']);
+  summary.hasUnreadTurn = false;
+  assert.deepEqual(states(), []);
+  summary.threadRuntimeStatus = { type: 'active' };
+  assert.deepEqual(states(), ['running']);
+});
+
+test('only confirmed idle metadata for the same collapsed local thread can clear a spinner', () => {
+  const key = 'local:client-new-thread:one';
+  const summary = { hostId: 'local', conversationId: 'real', threadRuntimeStatus: { type: 'idle' }, hasUnreadTurn: false };
+  const item = { key, kind: 'local', summary };
+  const value = { subs: {}, last: item };
+  const family = new Map([[key, { value }]]);
+  const bindings = new Map([['recents', family]]);
+  const row = foldedRecent(key, bindings);
+  const states = (...rows) => read(sidebar([], rows)).flatMap(group => group.tasks.map(task => task.state));
+  assert.deepEqual(states(row, recent(key, 'working')), ['running']);
+  assert.deepEqual(states(recent(key, 'input'), row), ['input']);
+  assert.deepEqual(states(row, foldedRecent('local:client-new-thread:two', bindings)), ['running']);
+  for (const last of [
+    { ...item, key: 'local:other' }, { ...item, kind: 'remote' },
+    { ...item, summary: { ...summary, hostId: 'other' } },
+    { ...item, summary: { ...summary, hasUnreadTurn: undefined } },
+    { ...item, summary: { ...summary, threadRuntimeStatus: { type: 'notLoaded' } } }
+  ]) {
+    value.last = last;
+    assert.deepEqual(states(row), ['running']);
+  }
+  value.last = item;
+  value.subs = null;
+  assert.deepEqual(states(row), ['running']);
+  value.subs = {};
+  const other = { ...item, summary: { ...summary, conversationId: 'different' } };
+  bindings.set('conflict', new Map([[key, { value: { subs: {}, last: other } }]]));
+  assert.deepEqual(states(row), ['running']);
+  other.summary = { ...summary, hasUnreadTurn: true };
+  assert.deepEqual(states(row), ['running']);
+});
+
 test('a stale project fiber is ignored and replaced rows are resolved by id on click', () => {
   const rows = [recent('local:1', 'working')];
   const document = sidebar([project('A', { projectId: 'old', threadKeys: ['local:1'] })], rows);

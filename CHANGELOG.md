@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.8.1 (2026-12-28)
+
+### 修复任务完成后底部标签仍在转圈的问题
+
+- 只出现在侧栏「最近」里的任务完成后，即使「最近」保持折叠，底部标签也能更新。未读的任务显示绿色对勾，已读的任务从标签栏移除。
+- 如果无法确认任务已结束，标签会保留「运行中」状态，避免正在执行的任务从标签栏消失。
+
+### Stop the task spinner when a task finishes in collapsed Recents
+
+- Tasks listed only in Recents now update in the bottom bar even while the section stays collapsed. Finished tasks show a green check until read, then leave the bar.
+- If Ringside cannot confirm that a task has finished, it keeps the running indicator visible.
+
 ## 0.8.0 (2026-12-23)
 
 ### 全站重置预测雷达、浏览器背景护盾与更新恢复加固

@@ -2,7 +2,7 @@
 // task titles and navigation callbacks never leave the desktop document.
 function installRingsideTaskTabs(readProjects, settings, app) {
   const KEY = '__ringsideTaskTabs';
-  const VERSION = 6;
+  const VERSION = 7;
   const HEIGHT = 38;
   if (window[KEY]?.version === VERSION) {
     window[KEY].place();

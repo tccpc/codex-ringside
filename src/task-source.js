@@ -4,6 +4,7 @@ function readRingsideProjects() {
   const container = '[role="listitem"][data-sidebar-project-container-id]';
   const projectSelector = '[data-app-action-sidebar-project-row]';
   const rowSelector = '[data-app-action-sidebar-thread-row], [data-sidebar-archive-thread-id]';
+  const collapsedSection = '[data-app-action-sidebar-section-collapsed="true"]';
   const projects = new Map();
   const projectByKey = new Map();
   const projectByPath = new Map();
@@ -78,8 +79,35 @@ function readRingsideProjects() {
   // A collapsed section (notably Recents) can retain a stale snapshot even
   // after a task has finished. Prefer live rows, then rows in folded projects.
   function rowRank(row) {
-    if (row.closest('[data-app-action-sidebar-section-collapsed="true"]')) return 0;
+    if (row.closest(collapsedSection)) return 0;
     return row.closest('[inert], [hidden], [aria-hidden="true"], [data-sidebar-collapsed="true"]') ? 1 : 2;
+  }
+
+  // Recents can freeze a creation placeholder before it gets a conversation ID.
+  // Its sidebar key still identifies the live summary, even without a project row.
+  function collapsedRunningState(row, id) {
+    const host = attr(row, 'thread-host-id');
+    const data = propsWith(row.closest(collapsedSection), 'data')?.data;
+    const bindings = data?.history?.catalog?.catalogReader?.appScope?.node?.familyBindings;
+    if (!host || !(bindings instanceof Map)) return 'running';
+
+    // Inspect only subscribed snapshots for this key. Never trigger a catalog load.
+    let idle;
+    for (const family of bindings.values()) {
+      if (!(family instanceof Map)) continue;
+      const signal = family.get(id)?.value;
+      const item = signal?.last;
+      if (!signal?.subs || item?.kind !== 'local' || item.key !== id) continue;
+      const summary = item.summary;
+      if (summary?.hostId !== host || !summary.conversationId || !summary.threadRuntimeStatus) continue;
+      if (summary.threadRuntimeStatus.type !== 'idle' || typeof summary.hasUnreadTurn !== 'boolean') return 'running';
+      if (idle && (idle.conversationId !== summary.conversationId || idle.hasUnreadTurn !== summary.hasUnreadTurn)) {
+        return 'running';
+      }
+      idle = summary;
+    }
+    if (!idle) return 'running';
+    return idle.hasUnreadTurn ? 'review' : undefined;
   }
 
   // Re-resolve on click so a re-render or a re-used sidebar row cannot open another thread.
@@ -139,7 +167,8 @@ function readRingsideProjects() {
       const label = attr(row, 'thread-title') || row.querySelector('[data-thread-title]')?.textContent.trim();
       if (!label) continue;
       // No indicator on a newer copy means the task is already read.
-      const state = stateOf(row);
+      let state = stateOf(row);
+      if (rank === 0 && state === 'running') state = collapsedRunningState(row, id);
       const active = attr(row, 'thread-active') === 'true' || row.getAttribute('aria-current') === 'page'
         || !!row.closest('[data-sidebar-active-conversation]');
       if (rank > bestRank) {

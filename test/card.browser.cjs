@@ -711,6 +711,39 @@ test('a stale working row in collapsed Recents does not outlive the project task
   assert.equal(await tabs().locator('[data-state=review]').innerText(), '验收动效');
 });
 
+test('a Recents-only placeholder stops spinning without a DOM change or opening the section', async () => {
+  await mountTasks();
+  await page.evaluate(() => {
+    const section = document.querySelector('#recent');
+    section.inert = true;
+    section.setAttribute('data-app-action-sidebar-section-collapsed', 'true');
+    const row = section.firstElementChild;
+    const key = 'local:client-new-thread:example';
+    row.dataset.appActionSidebarThreadId = key;
+    row.dataset.appActionSidebarThreadHostId = 'local';
+    row.querySelector('[data-thread-title]').textContent = '临时任务';
+    const summary = { hostId: 'local', conversationId: 'example', threadRuntimeStatus: { type: 'active' }, hasUnreadTurn: false };
+    const value = { subs: {}, last: { key, kind: 'local', summary } };
+    const familyBindings = new Map([['history', new Map([[key, { value }]])]]);
+    const catalogReader = { appScope: { node: { familyBindings } } };
+    section.__reactFiber$mock = { memoizedProps: { data: { history: { catalog: { catalogReader } } } } };
+    window.recentSummary = summary;
+    window.__ringsideTaskTabs.place();
+  });
+  const task = tabs().locator('.task').filter({ hasText: '临时任务' });
+  assert.equal(await task.getAttribute('data-state'), 'running');
+  await page.evaluate(() => {
+    window.recentSummary.threadRuntimeStatus.type = 'idle';
+    window.recentSummary.hasUnreadTurn = true;
+  });
+  await tabs().locator('[data-state=review]').filter({ hasText: '临时任务' }).waitFor();
+  await page.evaluate(() => { window.recentSummary.hasUnreadTurn = false; });
+  await task.waitFor({ state: 'detached' });
+  assert.equal(await tabs().locator('[data-state=running]').innerText(), '修复登录流程');
+  assert.equal(await page.locator('#recent [data-sidebar-indicator=working]').count(), 1);
+  assert.deepEqual(await page.evaluate(() => window.visits), []);
+});
+
 test('project pins, display modes and layout survive refresh and reset when the last task disappears', async () => {
   await mountTasks();
   const settings = tabs().getByRole('button', { name: '底部任务栏设置' });

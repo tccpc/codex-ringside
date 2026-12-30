@@ -24,7 +24,7 @@ function ringsideModelSelection(entries, conversationId) {
   return selection;
 }
 
-function ringsideComposerPicker(button, root) {
+function ringsideComposerPicker(button, root, { identityOnly = false } = {}) {
   if (!button.isConnected || button.closest(RINGSIDE_COMPOSER) !== root) return;
   const home = root.dataset.composerPlacement === 'home';
   if (!home && root.dataset.composerPlacement !== 'thread') return;
@@ -40,6 +40,9 @@ function ringsideComposerPicker(button, root) {
     const { conversationId } = props;
     if (props.home?.modelSettingsSource === 'tpp' ||
         (home ? conversationId != null : !conversationId)) return;
+
+    // The owner remains identifiable while model settings reload on send.
+    if (identityOnly) return { conversationId };
 
     // onSelectModel may persist an account default. The owner's API accepts
     // persistAsDefault: false for both a home draft and an existing thread.

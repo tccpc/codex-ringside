@@ -91,7 +91,7 @@ function ringsideQuickSpeeds({ picker, entries }, rows, current, effort) {
 
 function installRingsideQuickPicker(settings) {
   const KEY = '__ringsideQuickPicker';
-  const VERSION = 11;
+  const VERSION = 12;
   if (window[KEY]?.version === VERSION) return window[KEY].place();
   window[KEY]?.destroy?.();
 
@@ -155,7 +155,8 @@ function installRingsideQuickPicker(settings) {
       position: absolute; transform: translate(-100%, -50%); width: max-content;
       --pad: 8px; --gap: 9px;
     }
-    .bar[hidden] { display: none; }
+    .bar[hidden], .bar[data-hide-meter] > .throughput { display: none; }
+    .throughput { flex: none; width: 80px; margin-right: var(--gap); }
     button {
       appearance: none; justify-content: center; gap: 4px; cursor: pointer;
       border: 0; border-radius: 8px; background: transparent; color: inherit;
@@ -187,7 +188,7 @@ function installRingsideQuickPicker(settings) {
     .bar .speeds::after { background: light-dark(#db84001a, #ffa72921); }
     .bar .speeds:not(:has([aria-pressed=true]))::after { opacity: 0; }
     .summary { display: none; }
-    .bar:not(.small) > div:not(:first-child):not(:empty)::before {
+    .bar:not(.small) > div:not(:first-of-type):not(:empty)::before {
       content: ""; width: 1px; height: 11px; margin: 0 var(--gap);
       background: color-mix(in srgb, var(--ink) 18%, transparent);
     }
@@ -348,6 +349,7 @@ function installRingsideQuickPicker(settings) {
   const bar = element('div', 'bar');
   bar.setAttribute('role', 'group');
   bar.setAttribute('aria-label', '模型与强度快捷栏');
+  const meterSlot = element('span', 'throughput');
   const models = element('div', 'models');
   const efforts = element('div', 'efforts');
   const steps = element('div', 'steps');
@@ -372,7 +374,7 @@ function installRingsideQuickPicker(settings) {
   menu.setAttribute('aria-label', '选择模型与思考强度');
   shadow.append(style, bar, menu);
 
-  let anchor, scope, signature, space, timer, frame, hover, leave, events, enabled, addedTitle;
+  let threadId, meterGroup, anchor, scope, signature, space, timer, frame, hover, leave, events, enabled, addedTitle;
   let compactNative = true;
   let layout = 'effort';
   let pins = [];
@@ -683,11 +685,20 @@ function installRingsideQuickPicker(settings) {
     const meterWidth = rect.left - right;
     const width = compactNative ? triggerSize : rect.width / z;
     const available = Math.floor((rect.right - meterWidth - left) / z - width) - 14;
+    const withMeter = !!settings.getThroughput?.();
+    if (withMeter !== (meterSlot.parentNode === bar)) {
+      if (withMeter) bar.prepend(meterSlot);
+      else meterSlot.remove();
+      space = null;
+    }
     if (space !== available) {
       if (space != null) bar.removeAttribute('data-automatic');
       space = available;
       bar.hidden = false;
       bar.className = 'bar';
+      // Drop the optional label before tightening shortcut spacing.
+      bar.removeAttribute('data-hide-meter');
+      if (withMeter && bar.offsetWidth > space) bar.setAttribute('data-hide-meter', '');
       for (const size of ['snug', 'dense', 'pair', 'compact', 'small', 'tiny']) {
         if (bar.offsetWidth <= space) break;
         if (size === 'pair' && models.childElementCount < 3) continue;
@@ -701,11 +712,15 @@ function installRingsideQuickPicker(settings) {
         if (layout === 'model' || layout === 'effort') highlight(steps);
       }
     }
-    if (bar.hidden) return close();
+    if (bar.hidden) {
+      window.__ringsideMeter?.clear();
+      return close();
+    }
     if (open() && menu.hasAttribute('data-levels-only') && !effortToggle.offsetWidth) close();
     const origin = host.getBoundingClientRect();
     bar.style.left = (anchor.getBoundingClientRect().left - meterWidth - origin.left) / z - 7 + 'px';
     bar.style.top = (center - origin.top) / z + 'px';
+    window.__ringsideMeter?.sync(shadow);
     if (open()) positionMenu();
   }
 
@@ -718,6 +733,7 @@ function installRingsideQuickPicker(settings) {
   });
   const pageFlags = ['data-app-shell-active-page', 'aria-hidden', 'inert', 'hidden'];
   function unbind() {
+    window.__ringsideMeter?.clear();
     close();
     changes.disconnect();
     mounts.disconnect();
@@ -753,7 +769,7 @@ function installRingsideQuickPicker(settings) {
     resume();
     unbind();
     if (scope != null) settings.setQuickPickerOptions?.([]);
-    scope = signature = null;
+    threadId = scope = signature = null;
   }
 
   // A send temporarily disables the picker and reloads its model and tiers.
@@ -771,6 +787,9 @@ function installRingsideQuickPicker(settings) {
     if (button) {
       const root = button.closest(RINGSIDE_COMPOSER);
       if (!root) return false;
+      // Keep the inert label only while the same composer still owns it.
+      const owner = ringsideComposerPicker(button, root, { identityOnly: true });
+      if (!owner || owner.conversationId !== threadId) window.__ringsideMeter?.clear();
       bind(button, root);
       positionBar(root);
     } else if (anchor) {
@@ -792,6 +811,9 @@ function installRingsideQuickPicker(settings) {
       if ((!state || (state.speeds === null && speedBar.childElementCount)) && hold(button)) return;
       if (!state) return detach();
       resume();
+      if (threadId !== state.context.conversationId) window.__ringsideMeter?.clear();
+      threadId = state.context.conversationId;
+      meterGroup = ringsideRateGroup(state.current.model, state.speeds?.selected ?? state.context.picker.selectedServiceTier);
       bind(button, state.root);
       if (scope !== state.scope) {
         signature = null;
@@ -1026,9 +1048,20 @@ function installRingsideQuickPicker(settings) {
     timer = setInterval(() => { if (!document.hidden) place(); }, 850);
     place();
   }
+  const toolbarVisible = () => enabled && !host.inert && !bar.hidden && host.isConnected;
   const api = {
     version: VERSION, place, configure,
+    meterGroup: () => meterGroup,
+    meterLayout: () => ({
+      shadow, bar, menu, meterSlot, zoom: host.currentCSSZoom || 1,
+      visible: !host.inert && !bar.hidden && host.nextElementSibling === anchor &&
+        !host.closest('[inert],[hidden],[aria-hidden=true],[data-app-shell-active-page=false]')
+    }),
+    meterDraft: () => toolbarVisible() &&
+      anchor?.closest(RINGSIDE_COMPOSER)?.dataset.composerPlacement === 'home',
+    activeThread: () => toolbarVisible() ? threadId : null,
     destroy() {
+      window.__ringsideMeter?.destroy();
       configure(false);
       delete window[KEY];
     }

@@ -27,6 +27,18 @@ These figures cover records on this Mac. They can differ from account-wide usage
 
 <img src="https://raw.githubusercontent.com/tccpc/codex-ringside/main/docs/images/local-usage.png" width="396" alt="Local usage by task with sample data">
 
+## Output speed
+
+Enable **显示生成速率** under **外观与布局 → 模型与强度快捷栏**. Hover or focus the label to compare the last 10 seconds of active generation with the current turn and up to 10 recent batches for the same model and tier. While the next request waits for output, the label keeps the recent speed from matching samples in this thread. Turn statistics reset immediately. Starting a new turn after more than 10 minutes of inactivity clears the previous speed samples. Output counts arrive in batches. Per-turn usage records take priority. Older logs use matching snapshots within the same turn and provider, so incomplete logs can produce approximate counts. Reported tool waits and known first-token latency are excluded. These are estimates, not server-side timings.
+
+During a turn, ≈ marks the time from task start to the first assistant message start. If reasoning came first the panel labels it as first reply latency instead. A tool or a completed usage batch before any reply defers TTFT until completion. Only the final reported TTFT affects speed calculations.
+
+The label is off by default. With the shortcuts enabled and enough space, it keeps a fixed position and shows — tok/s on drafts and whenever there is no matching measurement. The eight tooltip fields fill independently. A completed turn without official TTFT shows a dash. No cross-thread reference values are used.
+
+Only samples from the same model, speed tier and provider are combined. Login changes clear the measurement window. For a thread with a different known creator, eligibility is inferred from the sign-in boundary because the client does not expose per-turn identity.
+
+Restarting or updating the agent preserves the measurement boundary when the same account and sign-in file are confirmed. A missing or invalid checkpoint can delay measurements in older threads until the next request.
+
 ## Bottom task tabs
 
 Click a tab at the bottom of the window to open the task through the Codex sidebar. Tabs are grouped by project. A blue spinner marks running tasks, a green check marks unread tasks for review, and amber icons indicate requests for approval or input. Opening a task can clear its unread marker. Ringside can only show local tasks that Codex has loaded in the sidebar, including rows it keeps loaded in collapsed projects.

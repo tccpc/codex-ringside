@@ -9,6 +9,7 @@ const { formatUsage, unavailable } = require('./limits.cjs');
 const { createResetForecastService } = require('./reset-forecast.cjs');
 const { authFile, resolveCodexBin } = require('./resolve.cjs');
 const { createUsageReader } = require('./usage.cjs');
+const { createMeter } = require('./throughput.cjs');
 const { version } = require('../package.json');
 
 const SCAN_MS = 5000;
@@ -69,6 +70,10 @@ async function runAgent({ appPath, root, signal, onQuickScan }) {
   let failures = 0;
   let connected = false;
   let seenAuth = authStamp();
+  const showMeter = () => background.config.throughput === true && background.config.quickPicker !== false;
+  const meter = createMeter(path.dirname(authFile()), injector, () =>
+    !signal.aborted && showMeter() && seenAuth === authStamp(), () => seenAuth, root);
+  let meterEnabled = showMeter();
   let ticking = false;
   let queuedTick = false;
   const quickTimers = new Set();
@@ -77,7 +82,8 @@ async function runAgent({ appPath, root, signal, onQuickScan }) {
     quickTimers.clear();
   };
 
-  const dropClient = () => {
+  const dropClient = (loginChanged = false) => {
+    if (client || loginChanged) meter.reset(undefined, loginChanged);
     effort.reset();
     const old = client;
     client = null;
@@ -108,7 +114,7 @@ async function runAgent({ appPath, root, signal, onQuickScan }) {
     if (stamp === seenAuth) return;
     seenAuth = stamp;
     log('account file changed, reconnecting');
-    dropClient();
+    dropClient(true);
     showUnavailable();
     nextRead = 0;
   }
@@ -131,6 +137,7 @@ async function runAgent({ appPath, root, signal, onQuickScan }) {
           showUnavailable();
         }
         accountId = data?.accountId;
+        meter.reset(accountId ?? null);
         readDetails = createUsageReader(path.dirname(authFile()));
       }
       effort.sync(current);
@@ -173,6 +180,11 @@ async function runAgent({ appPath, root, signal, onQuickScan }) {
       .then(job)
       .then(next => {
         if (!next) return;
+        const nextMeter = showMeter();
+        if (nextMeter !== meterEnabled) {
+          meterEnabled = nextMeter;
+          meter.syncVisibility();
+        }
         syncForecastConfig();
         if (client?.rateLimits) effort.sync(client);
         return injector.setBackground(next);
@@ -219,8 +231,14 @@ async function runAgent({ appPath, root, signal, onQuickScan }) {
   };
   onQuickScan?.(() => requestRescan([350, 800, 1400, 2200, 3200, 4500], true));
 
+  const meterTimer = setInterval(() => {
+    if (!meterEnabled) return;
+    checkAccount();
+    void meter.poll();
+  }, 1000);
   const timer = setInterval(() => tick().catch(() => {}), SCAN_MS);
   signal.addEventListener('abort', () => {
+    clearInterval(meterTimer);
     clearInterval(timer);
     clearQuickTimers();
     forecast.stop();

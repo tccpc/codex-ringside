@@ -108,7 +108,7 @@ function selectSettings(current, legacy, env, observe) {
 }
 
 function copyUserData(source, stage, destination) {
-  for (const name of ['background.json', 'background', 'user-images', 'update-state.json']) {
+  for (const name of ['background.json', 'background', 'user-images', 'update-state.json', 'throughput-login.json']) {
     copyIfPresent(path.join(source, name), path.join(stage, name));
   }
   const file = path.join(stage, 'background.json');

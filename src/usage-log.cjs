@@ -90,17 +90,19 @@ function parseLine(state, line) {
   }
 }
 
-async function readFile(file, stat, cached) {
+async function readFile(file, stat, cached, parser) {
   if (cached?.ino === stat.ino && cached.size === stat.size && cached.mtimeMs === stat.mtimeMs) return cached;
   const handle = await fs.promises.open(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
   try {
-    return await readRecords(handle, file.endsWith('.zst'), stat, cached);
+    return await readRecords(handle, file.endsWith('.zst'), stat, cached, parser);
   } finally {
     await handle.close();
   }
 }
 
-async function readRecords(handle, compressed, stat, cached) {
+async function readRecords(handle, compressed, stat, cached, parser) {
+  const consume = parser?.line ?? parseLine;
+  const headerPattern = parser?.header ?? USAGE_HEADER;
   // A longer file can be a same-inode rewrite for another account. Verify
   // the complete session header on the same handle, never caching raw lines.
   let append = false;
@@ -110,7 +112,7 @@ async function readRecords(handle, compressed, stat, cached) {
     const { bytesRead } = await handle.read(header, 0, header.length, 0);
     append = bytesRead === header.length && header[size] === 10 && digest(header.subarray(0, size)) === hash;
   }
-  const state = append ? { ...cached, events: cached.events.slice() } : {
+  const state = parser ? parser.init(append ? cached : null) : append ? { ...cached, events: cached.events.slice() } : {
     thread: null, id: null, accountId: null, events: [], model: null, total: null, lines: 0, skipUntil: 0, partial: false
   };
   const transforms = compressed ? [zlib.createZstdDecompress()] : [];
@@ -124,16 +126,16 @@ async function readRecords(handle, compressed, stat, cached) {
       const bytes = pending.length ? Buffer.concat([pending, chunk]) : chunk;
       let start = 0;
       for (let end; (end = bytes.indexOf(10, start)) >= 0; start = end + 1) {
-        parseLine(state, bytes.subarray(start, end));
+        consume(state, bytes.subarray(start, end));
       }
       // A single image/tool record can span many MB. Its header is enough to skip it.
       pending = bytes.subarray(start, start + 1024 * 1024);
-      if (pending.length > 256 && !USAGE_HEADER.test(pending.toString('latin1', 0, 256))) {
+      if (pending.length > 256 && !headerPattern.test(pending.toString('latin1', 0, 256))) {
         pending = pending.subarray(0, 256);
       }
     }
     state.complete = !pending.length;
-    if (pending.length) parseLine(state, pending);
+    if (pending.length) consume(state, pending);
   });
   return { ...state, ino: stat.ino, size: stat.size, mtimeMs: stat.mtimeMs };
 }
@@ -155,6 +157,28 @@ function mergeEvents(previous, next) {
   return merged.sort((a, b) => a.at - b.at);
 }
 
+async function listRollouts(home, roots = ['sessions', 'archived_sessions']) {
+  const files = [];
+  let partial = false;
+  // Some Node versions follow directory symlinks with recursive readdir.
+  // Inspect each directory before descending, including both session roots.
+  const directories = roots.map(name => path.join(home, name));
+  while (directories.length) {
+    const root = directories.pop();
+    try {
+      if (!(await fs.promises.lstat(root)).isDirectory()) continue;
+      const entries = await fs.promises.readdir(root, { withFileTypes: true });
+      for (const entry of entries) {
+        if (entry.isDirectory()) directories.push(path.join(root, entry.name));
+        else if (entry.isFile() && /\.jsonl(?:\.zst)?$/.test(entry.name)) files.push(path.join(root, entry.name));
+      }
+    } catch (error) {
+      if (error.code !== 'ENOENT') partial = true;
+    }
+  }
+  return { files, partial };
+}
+
 class UsageLog {
   constructor(home) {
     this.home = home;
@@ -162,24 +186,8 @@ class UsageLog {
   }
 
   async read(sinceMs) {
-    const files = [];
-    let partial = false;
-    // Some Node versions follow directory symlinks with recursive readdir.
-    // Inspect each directory before descending, including both session roots.
-    const directories = ['sessions', 'archived_sessions'].map(name => path.join(this.home, name));
-    while (directories.length) {
-      const root = directories.pop();
-      try {
-        if (!(await fs.promises.lstat(root)).isDirectory()) continue;
-        const entries = await fs.promises.readdir(root, { withFileTypes: true });
-        for (const entry of entries) {
-          if (entry.isDirectory()) directories.push(path.join(root, entry.name));
-          else if (entry.isFile() && /\.jsonl(?:\.zst)?$/.test(entry.name)) files.push(path.join(root, entry.name));
-        }
-      } catch (error) {
-        if (error.code !== 'ENOENT') partial = true;
-      }
-    }
+    const { files, partial: incomplete } = await listRollouts(this.home);
+    let partial = incomplete;
     const next = new Map();
     const threads = new Map();
     const worker = async () => {
@@ -208,4 +216,4 @@ class UsageLog {
   }
 }
 
-module.exports = { UsageLog };
+module.exports = { UsageLog, listRollouts, readFile, digest };

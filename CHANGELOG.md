@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.9.0 (2026-12-31)
+
+### 在输入框旁查看生成速率
+
+- 打开「外观与布局 → 模型与强度快捷栏 → 显示生成速率」，即可在输入框旁看到最近 10 秒有效生成时间内的平均速率（tok/s）。此功能默认关闭，空间不足时会优先隐藏速率标签。
+- 悬停或用键盘聚焦标签，可对比本轮和最近几批输出的均速，查看输出 Token 数、首 Token 延迟、生成耗时、工具耗时和总耗时。按 Esc 收起详情。
+- 速率根据本机会话记录估算，扣除已记录的工具等待和已确认的首 Token 延迟。连续请求会保留近期均速，切换账号或间隔超过 10 分钟后重新统计。旧版或不完整的日志可能影响估算结果。
+
+感谢 [@y1sifer](https://github.com/y1sifer) 贡献此功能（[#7](https://github.com/tccpc/codex-ringside/pull/7)）。
+
+### See token generation speed in the composer
+
+- Turn on **显示生成速率** under **外观与布局 → 模型与强度快捷栏** to see the average output rate in tokens per second over the last 10 seconds of active generation. The label is off by default and hides first when space is tight.
+- Hover over the label or focus it with the keyboard to compare the current turn with recent batches. The panel shows output tokens, time to first token, generation time, tool time and total duration. Press Esc to close it.
+- Ringside estimates speed from local session records, excluding recorded tool waits and confirmed time to first token. Recent averages carry over between requests and reset after an account change or a gap of more than 10 minutes. Older or incomplete logs can affect accuracy.
+
+Thanks to [@y1sifer](https://github.com/y1sifer) for contributing this feature in [#7](https://github.com/tccpc/codex-ringside/pull/7).
+
 ## 0.8.1 (2026-12-28)
 
 ### 修复任务完成后底部标签仍在转圈的问题

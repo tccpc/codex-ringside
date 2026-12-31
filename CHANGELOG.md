@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.10.0 (2026-12-31)
+
+### 固定用量面板，直接进入设置
+
+- 悬停侧栏圆环可临时查看用量，左键或右键点击即可固定面板。再次点击圆环、点击面板外或按 Esc 可关闭。用键盘聚焦圆环后，按 Enter 或空格也能固定面板。
+- 面板底部的「自动选择」和「外观与布局」可直达对应设置。点击返回，面板会恢复之前的标签页和滚动位置。按 ↓ 可聚焦「用量菜单」，再按 Enter 打开原生菜单。
+- 在「外观与布局」中点击背景预览图，可在独立页面更换图片、裁剪、调整位置和调色。按 Esc 可逐级退出裁剪和编辑，已应用的调整会保留。
+- 修复「刻度」布局下生成速率文字不可见的问题。窗口变窄时，快捷栏会先缩小间距、隐藏模型图标，仍放不下全部快捷按钮时才隐藏速率。
+
+### Pin the usage panel and jump to settings
+
+- Hover over the sidebar rings to preview usage, or left-click or right-click to keep the panel open. Click the rings again, click outside or press Esc to close it. With the rings focused, Enter or Space also pins the panel.
+- Open **自动选择** or **外观与布局** directly from the panel footer. The Back button restores your previous tab and scroll position. Press ↓ on the rings to focus **用量菜单**, then Enter to open the native menu.
+- Click the background preview in **外观与布局** to replace, crop, reposition or adjust the colors of an image in a dedicated editor. Esc exits cropping and editing one step at a time and keeps applied changes.
+- Fixed invisible generation speed text in the scale layout. As the composer narrows, the shortcut bar tightens spacing and hides model icons before hiding the speed label to keep all shortcuts available.
+
 ## 0.9.0 (2026-12-31)
 
 ### 在输入框旁查看生成速率

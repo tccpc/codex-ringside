@@ -169,7 +169,7 @@ Both toggles default to on: turn off **精简原生模型按钮** to restore the
 
 - **8 independent metrics**: Compares **recent speed** (last 10 seconds of active generation), **current/last turn speed**, and **historical average** (up to 10 recent batches for the same model and tier), alongside **output tokens**, **TTFT**, **generation time (est.)**, **tool wait time**, and **total duration**.
 - **Live latency feedback**: Uses `≈` for estimated time to first assistant message start during a turn (or labels it as first reply latency if reasoning started first). Official TTFT replaces the temporary estimate when available and is the only value used in speed math.
-- **Stable width**: Off by default. When enabled with enough room, the chip keeps a fixed width (and yields before any shortcut compresses), showing `— tok/s` on drafts or without matching samples.
+- **The fixed-width rate label** is off by default. When enabled, it shows `— tok/s` on drafts or when no samples match. As the window narrows, the bar tightens spacing, then hides model icons. It hides the label only if the shortcuts still need more room.
 
 <details>
 <summary><b>Expand for throughput methodology and account boundaries</b></summary>
@@ -185,7 +185,7 @@ Both toggles default to on: turn off **精简原生模型按钮** to restore the
 
 ### 3. Sidebar allowance rings & local token usage
 
-**See your remaining quota and local token spend without leaving Codex.** Ringside replaces the native sidebar usage icon in place (preserving the native usage menu and management actions) and opens a rich breakdown on hover.
+**See your remaining quota and local token spend without leaving Codex.** Ringside replaces the native sidebar usage icon with allowance rings. Hover to preview usage. A left or right click pins the same panel. Click the rings again, click outside the panel, or press `Esc` to close it.
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/tccpc/codex-ringside/main/docs/images/local-usage-demo.gif" width="492" alt="Hover allowance rings for local usage across Today, Last 7 days, Daily drill-down and Models (sample data)">
@@ -195,7 +195,8 @@ Both toggles default to on: turn off **精简原生模型按钮** to restore the
 - **Glanceable allowance rings**: Renders one segmented ring per valid server window (e.g., 5-hour / weekly), shifting from teal-green to amber (≤50%) and red-orange (<10%). Hover details show your plan, reset times, reset cards, and credit balances (rounded whole credits, explicit `0` or unlimited label; credit-only accounts omit percentage rings). Stale data (>150s), disconnects, and account switches clear old values immediately.
 - **Multi-view local analytics**: Switch between **今日** (today), **近 7 天** (last 7 local calendar days), and active allowance windows. Inspect by **任务** (tasks), **模型** (models), or **每日** (days), click any date to drill in, and search lists of more than 8 tasks by title or short ID.
 - **Trends & efficiency bars**: Mini charts plot token and cost trends while bars show **cache-hit share of input** and **reasoning share of output**. Counts format with 万 / 亿 and show exact values on hover.
-- **Native menu preserved**: Click **用量菜单** in the tooltip or press `ArrowDown` when focused to open the original menu. Older clients without a compatible button fall back to a standalone ring; uninstalling restores the native icon.
+- **Panel controls** at the bottom open **自动选择** (automatic selection), **外观与布局** (appearance and layout), or **用量菜单** (the native menu, including Manage usage). Use the back button on either settings page to return to usage. Older clients without a compatible native button show a standalone ring and omit **用量菜单**. Uninstalling restores the native icon.
+- **With the rings focused**, press `Tab` to enter the panel. Press `Enter` or `Space` to pin it. Press `↓` to focus **用量菜单** when available, then `Enter` to open it.
 
 <details>
 <summary><b>Expand for local aggregation & API USD estimate rules (with static reference)</b></summary>
@@ -214,14 +215,14 @@ Both toggles default to on: turn off **精简原生模型按钮** to restore the
 
 ### 4. Global reset forecast radar
 
-**Running low on quota—wait for a global reset or burn through it?** Enabled by default, the reset radar fetches anonymous public forecast and announcement feeds right inside the hover tooltip.
+**Running low on quota—wait for a global reset or burn through it?** Enabled by default, the reset radar anonymously fetches public forecasts and announcements and displays them in the usage panel.
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/tccpc/codex-ringside/main/docs/images/reset-radar-demo.gif" width="492" alt="Pulsing sidebar badge and localized Chinese Reset Radar tab (sample data)">
   <br><sub>Demo: pulsing badge on low quota → compact summary strip → click into the localized Reset Radar tab (sample data)</sub>
 </p>
 
-- **Dual-tab hover card**: Shows a compact summary strip inside the quota view; click it or the **重置雷达** tab for **24h / 6h** probabilities and intervals, scheduled reset countdowns, localized Chinese status summaries, time-since-last-reset vs. recent median pace bars, 24h model skill score, and safe source links.
+- **The quota view** includes a compact summary strip. Click it or the **重置雷达** tab for **24h / 6h** probabilities and intervals, scheduled reset countdowns, localized Chinese status summaries, time-since-last-reset vs. recent median pace bars, 24h model skill score, and safe source links.
 - **Categorized announcements**: Recent resets display Simplified Chinese translations tagged as **常规重置** (regular) or **重置卡** (banked reset card), with original English text on hover.
 - **Visual-only corner badges**: A pulsing corner dot highlights **scheduled resets**, **watch/hint boosts**, **high probability** (default 40%), or **recently landed resets**, paired with quota-aware tips. Opening the radar settles the dot to static. **No toasts or system notifications.**
 - **Configurable**: Toggle off or adjust the high-probability threshold (`20%`–`80%`) under **外观与布局 → 全站重置预测提醒**.
@@ -231,7 +232,7 @@ Both toggles default to on: turn off **精简原生模型按钮** to restore the
 
 ### 5. Automatic effort, model and speed for new tasks
 
-**Don't waste Astra Ultra on a typo fix—or manually bump effort for a refactor.** Open **自动选择** from the sidebar rings to let Ringside evaluate the **first draft of a new task** automatically.
+**Don't waste Astra Ultra on a typo fix—or manually bump effort for a refactor.** Hover over the sidebar rings, then choose **自动选择** at the bottom of the panel to let Ringside evaluate the **first draft of a new task** automatically.
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/tccpc/codex-ringside/main/docs/images/auto-effort-demo.gif" width="840" alt="Automatic effort, model and speed gliding smoothly across draft complexity, while manual overrides stick (sample data)">
@@ -280,7 +281,7 @@ Both toggles default to on: turn off **精简原生模型按钮** to restore the
 
 - **Three clear states**: **Blue spinner** = running, **green check** = unread/ready for review, **amber icon** = awaiting approval or input. Tasks listed only in collapsed Recents also update accurately when finished (keeping the running indicator if completion cannot be confirmed).
 - **Project jump & independent pinning**: Click a project name to start a new chat while scrolling and briefly highlighting it in the sidebar. Right-click (or focus and press `Shift+F10`) to choose **固定到底栏** (pin, even for empty projects) into an independent left scroll rail separate from Codex's native Pin. Pinning from the sidebar also works directly.
-- **Three display modes**: Under **外观与布局 → 底部任务栏 · 项目分组** (or the gear button at the right end), choose **仅有任务时** (default, hides empty projects), **项目常显** (show all projects), or **关闭标签栏** (hide bar). Pinning from the sidebar while off re-enables **仅有任务时**.
+- Under **外观与布局 → 底部任务栏** or via the gear button on the right, choose **仅有任务时** (default, hides empty projects), **项目常显** (show all projects), or **关闭标签栏** (hide bar). Pinning from the sidebar while off re-enables **仅有任务时**.
 - **Scope**: Shows only local tasks currently loaded in the Codex sidebar (including rows kept inside collapsed projects).
 
 ---
@@ -301,7 +302,8 @@ Both toggles default to on: turn off **精简原生模型按钮** to restore the
 | `wallpaper` | macOS desktop wallpaper aligned to your window position on screen |
 | `glass` | Host system glass, automatically falling back to blurred wallpaper when unfocused, opaque, or oversized |
 
-- **Two-way theme sync**: Switch **system / light / dark** right at the top of the panel, synchronized with Codex's own appearance setting.
+- **Theme** follows the system, light, or dark setting in Codex. Changes sync both ways.
+- To **edit an image**, hover over the sidebar rings, choose **外观与布局**, and click the background preview. You can replace, crop, reposition, or adjust the image. Press `Esc` to leave crop mode and again to return to the overview. Applied adjustments are kept.
 - **Browser & webview surface shields**: Embedded browser sidebars, main panes, and webviews keep their native opaque surfaces while tracking resizes and corner radii. Terminals, code blocks, canvases, and embeds are left untouched.
 - **Local image copies**: Selecting an image via panel or CLI copies it into `CodexRingside/user-images`, so moving or deleting the original never breaks your background.
 
@@ -413,7 +415,7 @@ Removes current/legacy agents and the update job, moves the private Node runtime
 
 - **Unauthenticated local debug port**: `127.0.0.1:39222` binds only to loopback, but any local process can execute JavaScript in the Codex renderer through it. **Never expose, forward, or proxy port 39222.** Use Ringside only where you trust other local software.
 - **Zero telemetry, minimal local access**: Task tabs read sidebar metadata inside the renderer and store only the display mode and hashed project IDs. Ringside does not open project files or the conversation database, and checks only `auth.json`'s modification time to detect account switches.
-- **Local usage metadata**: First hover reads JSONL usage metadata under `sessions/` and `archived_sessions/` in `CODEX_HOME` (default `~/.codex`, including `.jsonl.zst` when supported) plus titles from `session_index.jsonl`. Message bodies are skipped, results remain in memory only, and data is never uploaded or written to disk. Matching scopes strictly to the server account ID when provided (flagging unscoped data otherwise).
+- When the usage panel first opens, Ringside reads **local usage metadata** from JSONL files under `sessions/` and `archived_sessions/` in `CODEX_HOME` (default `~/.codex`, including `.jsonl.zst` when supported) plus titles from `session_index.jsonl`. Message bodies are skipped, results remain in memory only, and data is never uploaded or written to disk. Matching scopes strictly to the server account ID when provided (flagging unscoped data otherwise).
 - **Auto-effort boundary**: Local rules keep drafts in the window. Choosing a classifier model sends up to 4,096 characters of the first draft (both ends for long drafts) via the bundled Codex CLI for an ephemeral read-only call (using extra allowance), without files, history, or local logging.
 - **Public feeds & updates**: The reset radar anonymously polls [Codex Forecast](https://codex.lunarwerx.com/) and [Codex Resets](https://codex-resets.com/zh-CN) at most every 5 minutes; auto-updates query the public GitHub Release API (`update --disable` turns it off). Neither sends account tokens, local settings, paths, or images.
 - **Local media**: Selected images and cached wallpapers stay locally in `CodexRingside/user-images` and `CodexRingside/background`.

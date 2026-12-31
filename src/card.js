@@ -1,6 +1,6 @@
 // Runs inside the Codex renderer. cdp.cjs supplies the optional usage and forecast views.
 function installCodexRingsideCard(createUsageView, createForecastView) {
-  const VERSION = 25;
+  const VERSION = 26;
   const KEY = '__codexRingsideCard';
   const STALE_AFTER_MS = 150000;
   const TICKS = 30;
@@ -27,6 +27,7 @@ function installCodexRingsideCard(createUsageView, createForecastView) {
   tooltip.setAttribute('role', 'dialog');
   tooltip.setAttribute('aria-label', 'Codex 剩余额度');
   tooltip.hidden = true;
+  card.setAttribute('aria-controls', tooltip.id);
 
   const style = document.createElement('style');
   style.id = 'codex-ringside-style';
@@ -52,9 +53,9 @@ function installCodexRingsideCard(createUsageView, createForecastView) {
       transition: background-color 120ms ease, box-shadow 120ms ease, transform 120ms ease;
     }
     /* The spread also grows the corners, so the outer radius is 4 + 3 = 7px; the width matches the rail buttons' 36px. */
-    #codex-ringside-card:hover { background: var(--ringside-hover); box-shadow: 0 0 0 3px var(--ringside-hover); }
+    #codex-ringside-card:is(:hover, [data-pinned]) { background: var(--ringside-hover); box-shadow: 0 0 0 3px var(--ringside-hover); }
     #codex-ringside-card:active { transform: scale(.96); }
-    /* Keep the native menu available, with Ringside's original background-settings click. */
+    /* Keep the native menu trigger in place for the explicit action inside the popover. */
     [data-codex-ringside-host] { height: auto !important; min-height: 36px; padding: 3px !important; }
     [data-codex-ringside-host] > :not(#codex-ringside-card) { display: none !important; }
     [data-codex-ringside-host] > #codex-ringside-card { margin: 0; pointer-events: none; }
@@ -84,7 +85,7 @@ function installCodexRingsideCard(createUsageView, createForecastView) {
       --rs-tint: 6%; --rs-glow: 8%; color-scheme: light;
       box-sizing: border-box; position: fixed; z-index: 2147483000;
       width: 396px; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px);
-      overflow: auto; overscroll-behavior: contain; scrollbar-width: thin;
+      display: flex; flex-direction: column; overflow: hidden;
       padding: 15px 16px 13px; border: 1px solid var(--rs-edge); border-radius: 17px;
       background:
         radial-gradient(ellipse 230px 136px at 0 0, color-mix(in srgb, var(--rs-accent) var(--rs-glow), transparent), transparent),
@@ -170,14 +171,27 @@ function installCodexRingsideCard(createUsageView, createForecastView) {
       }
       #codex-ringside-tooltip .ringside-quota-label { margin-bottom: 1px; }
     }
-    #codex-ringside-tooltip .ringside-actions { display: flex; gap: 8px; }
+    #codex-ringside-tooltip .ringside-content {
+      overflow: auto; overscroll-behavior: contain; scrollbar-width: thin;
+    }
+    #codex-ringside-tooltip .ringside-view-tabs { flex: none; }
+    #codex-ringside-tooltip .ringside-actions { flex: none; display: flex; gap: 8px; }
     #codex-ringside-tooltip button {
       flex: 1; padding: 7px 10px; border: 1px solid var(--rs-edge); border-radius: 8px;
       font: 500 11.5px/1.35 -apple-system, BlinkMacSystemFont, sans-serif; text-align: center; white-space: nowrap;
       color: inherit; background: var(--rs-over); cursor: pointer;
       transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
     }
-    #codex-ringside-tooltip .ringside-actions button { display: flex; align-items: center; justify-content: center; gap: 7px; }
+    #codex-ringside-tooltip .ringside-actions button {
+      display: flex; align-items: center; justify-content: center; gap: 5px; padding-inline: 4px;
+    }
+    @media (max-width: 350px) {
+      #codex-ringside-tooltip .ringside-actions { gap: 4px; }
+      #codex-ringside-tooltip .ringside-actions button { flex-basis: auto; }
+    }
+    @media (max-width: 300px) {
+      #codex-ringside-tooltip .ringside-actions .ringside-icon { display: none; }
+    }
     #codex-ringside-tooltip .ringside-actions button:hover {
       color: var(--rs-accent); background: color-mix(in srgb, var(--rs-accent) 10%, transparent);
       border-color: color-mix(in srgb, var(--rs-accent) 30%, transparent);
@@ -211,7 +225,8 @@ function installCodexRingsideCard(createUsageView, createForecastView) {
   const paths = {
     rings: 'M20.7 7a10 10 0 1 1-5.1-4.3 M17 10a5.4 5.4 0 1 1-6.4-3.2 M12 12l8-9',
     spark: 'M10 2l2.5 7.5L20 12l-7.5 2.5L10 22l-2.5-7.5L1 12l6.5-2.5z M19 2v5m-2.5-2.5h5',
-    image: 'M5 3h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2V5q0-2 2-2Z M3 17l5-5 4 4 4-6 5 6 M9 8a1 1 0 1 1-2 0 1 1 0 1 1 2 0',
+    effort: 'M3 18a10 10 0 1 1 18 0H3Z M12 14l4-5 M12 14a1 1 0 1 1-2 0 1 1 0 1 1 2 0',
+    layout: 'M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2Z M3 9h18M9 9v11',
     menu: 'M4 6h16M4 12h16M4 18h10',
     pulse: 'M2 12h5l3-9 4 18 3-9h5',
     tokens: 'M12 2 2 7l10 5 10-5zM2 12l10 5 10-5M2 17l10 5 10-5',
@@ -231,22 +246,26 @@ function installCodexRingsideCard(createUsageView, createForecastView) {
     svg.innerHTML = `<path d="${paths[name]}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>`;
     return svg;
   }
+  const content = element('ringside-content');
   const details = element('ringside-details');
   const actions = element('ringside-actions ringside-footer');
-  const settingsButton = document.createElement('button');
-  settingsButton.type = 'button';
-  settingsButton.append(icon('image'), '背景设置');
-  settingsButton.addEventListener('click', () => togglePanel('appearance'));
-  const usageButton = document.createElement('button');
-  usageButton.type = 'button';
-  usageButton.append(icon('menu'), '用量菜单');
-  usageButton.setAttribute('aria-haspopup', 'menu');
-  usageButton.addEventListener('click', openUsageMenu);
-  actions.append(settingsButton, usageButton);
+  function action(label, symbol, section) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.append(icon(symbol), label);
+    button.setAttribute('aria-haspopup', section ? 'dialog' : 'menu');
+    button.addEventListener('click', section ? () => openSettings(section, button) : openUsageMenu);
+    actions.append(button);
+    return button;
+  }
+  const effortButton = action('自动选择', 'effort', 'new');
+  const appearanceButton = action('外观与布局', 'layout', 'appearance');
+  const usageButton = action('用量菜单', 'menu');
   const usage = createUsageView?.(element, style, () => { if (!tooltip.hidden) positionTooltip(); }, icon);
   const forecast = createForecastView?.(element, style, () => { if (!tooltip.hidden) positionTooltip(); }, icon);
   const quotaPane = element('ringside-quota-pane');
   quotaPane.append(details);
+  content.append(quotaPane);
   if (forecast) {
     quotaPane.append(forecast.summaryBanner);
     quotaPane.id = 'ringside-tip-panel-quota';
@@ -254,21 +273,19 @@ function installCodexRingsideCard(createUsageView, createForecastView) {
     quotaPane.setAttribute('aria-labelledby', 'ringside-tip-tab-quota');
     forecast.bindTabChange(tab => {
       quotaPane.hidden = tab !== 'quota';
+      content.scrollTop = 0;
       if (!tooltip.hidden) positionTooltip();
     });
-    tooltip.append(forecast.tabBar, quotaPane, forecast.radarRoot, actions);
-  } else {
-    tooltip.append(quotaPane, actions);
+    tooltip.append(forecast.tabBar);
+    content.append(forecast.radarRoot);
   }
-  if (usage) {
-    if (forecast) quotaPane.append(usage.root);
-    else actions.before(usage.root);
-  }
+  if (usage) quotaPane.append(usage.root);
+  tooltip.append(content, actions);
 
   function renderActions() {
-    settingsButton.hidden = !window.__codexRingsideBackground?.togglePanel;
+    effortButton.hidden = appearanceButton.hidden = !window.__codexRingsideBackground?.togglePanel;
     usageButton.hidden = !nativeTrigger;
-    actions.hidden = settingsButton.hidden && usageButton.hidden;
+    actions.hidden = effortButton.hidden && usageButton.hidden;
   }
 
   // Filled ticks run clockwise from 12 o'clock; the unused part of the circle stays a solid track.
@@ -406,14 +423,21 @@ function installCodexRingsideCard(createUsageView, createForecastView) {
   const freshnessTimer = setInterval(expire, 1000);
 
   const panelOpen = () => document.getElementById('codex-ringside-panel')?.hidden === false;
-  function togglePanel(section) {
+  function openSettings(section, button) {
+    const tab = forecast?.activeTab();
+    const scrollTop = content.scrollTop;
     hideTooltip();
-    window.__codexRingsideBackground?.togglePanel(nativeTrigger ?? card, section);
+    window.__codexRingsideBackground?.togglePanel(eventTarget, section, () => {
+      pinTooltip();
+      if (tooltip.hidden) return;
+      if (tab === 'radar' && !forecast.tabBar.hidden) forecast.selectTab(tab);
+      content.scrollTop = scrollTop;
+      button.focus({ preventScroll: true });
+    });
   }
 
   function openUsageMenu() {
     if (!nativeTrigger?.isConnected) return;
-    if (panelOpen()) window.__codexRingsideBackground?.togglePanel(nativeTrigger);
     hideTooltip();
     // Current clients open on pointerdown; older triggers may open on click. Pass both
     // through the untouched native handlers, only for this explicit menu action.
@@ -434,7 +458,7 @@ function installCodexRingsideCard(createUsageView, createForecastView) {
     const rect = (nativeTrigger ?? card).getBoundingClientRect();
     const left = Math.max(8, Math.min(rect.right + 12, innerWidth - tooltip.offsetWidth - 8));
     tooltip.style.left = `${left}px`;
-    // On narrow windows the tooltip must leave the settings trigger clickable.
+    // On narrow windows the tooltip must leave the ring clickable.
     const stacked = left < rect.right && left + tooltip.offsetWidth > rect.left;
     const above = rect.top > innerHeight - rect.bottom;
     const available = above ? rect.top : innerHeight - rect.bottom;
@@ -447,19 +471,31 @@ function installCodexRingsideCard(createUsageView, createForecastView) {
     clearTimeout(hoverTimer);
     clearTimeout(hideTimer);
     hoverTimer = null;
+    if (tooltip.hidden) return;
+    card.removeAttribute('data-pinned');
+    tooltip.hidden = true;
     forecast?.resetTab();
     quotaPane.hidden = false;
-    tooltip.hidden = true;
   }
   function showTooltip() {
     clearTimeout(hoverTimer);
     clearTimeout(hideTimer);
-    if (disposed || suppressFocusTooltip || document.hidden || !visible(card) || panelOpen()
-      || nativeTrigger?.getAttribute('aria-expanded') === 'true') return;
+    if (!tooltip.hidden || disposed || suppressFocusTooltip || forwardingNativeAction || document.hidden
+      || !visible(card) || panelOpen() || nativeTrigger?.getAttribute('aria-expanded') === 'true') return;
     renderActions();
     usage?.request(value);
     tooltip.hidden = false;
     positionTooltip();
+    content.scrollTop = 0;
+  }
+  function pinTooltip() {
+    showTooltip();
+    if (!tooltip.hidden) card.setAttribute('data-pinned', '');
+  }
+  function togglePinned() {
+    if (panelOpen()) return window.__codexRingsideBackground?.togglePanel(eventTarget);
+    if (card.hasAttribute('data-pinned')) hideTooltip();
+    else pinTooltip();
   }
   function scheduleTooltip() {
     clearTimeout(hoverTimer);
@@ -470,6 +506,7 @@ function installCodexRingsideCard(createUsageView, createForecastView) {
   function scheduleHide() {
     clearTimeout(hoverTimer);
     clearTimeout(hideTimer);
+    if (card.hasAttribute('data-pinned')) return;
     hideTimer = setTimeout(() => {
       if (!tooltip.contains(document.activeElement) || !document.activeElement.matches(':focus-visible')) hideTooltip();
     }, 180);
@@ -490,30 +527,22 @@ function installCodexRingsideCard(createUsageView, createForecastView) {
     if (!event.relatedTarget && tooltip.matches(':hover')) return;
     if (!tooltip.contains(event.relatedTarget) && !eventTarget?.contains(event.relatedTarget)) hideTooltip();
   };
-  const interceptBackground = event => {
-    if (forwardingNativeAction || !window.__codexRingsideBackground?.togglePanel) return false;
+  const intercept = event => {
     event.preventDefault();
     event.stopPropagation();
-    return true;
   };
   const onPointerDown = event => {
-    // Radix opens before click. Stop the left pointerdown as well as the click so
-    // the original menu cannot steal focus or cover the background settings.
-    if (event.button === 0 && interceptBackground(event)) {
-      suppressFocusTooltip = true;
-      eventTarget?.focus();
-      suppressFocusTooltip = false;
-    }
+    // Radix opens before click. Only the popover's usage action may reach it.
+    if (forwardingNativeAction || ![0, 2].includes(event.button)) return;
+    intercept(event);
+    suppressFocusTooltip = true;
+    eventTarget?.focus();
+    suppressFocusTooltip = false;
   };
   const onClick = event => {
-    if (interceptBackground(event)) togglePanel();
-    else hideTooltip();
-  };
-  const onContextMenu = event => {
-    if (!window.__codexRingsideBackground?.togglePanel) return;
-    event.preventDefault();
-    event.stopPropagation();
-    togglePanel();
+    if (forwardingNativeAction) return;
+    intercept(event);
+    togglePinned();
   };
   const onKeyDown = event => {
     if (event.key === 'Tab' && !event.shiftKey && !tooltip.hidden) {
@@ -524,19 +553,18 @@ function installCodexRingsideCard(createUsageView, createForecastView) {
       }
       return;
     }
-    if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) return onContextMenu(event);
-    if (!['Enter', ' ', 'ArrowDown'].includes(event.key)) return;
+    if (!['Enter', ' ', 'ArrowDown', 'ContextMenu'].includes(event.key) && !(event.shiftKey && event.key === 'F10')) return;
+    intercept(event);
+    if (event.repeat) return;
     if (event.key === 'ArrowDown') {
-      if (nativeTrigger && panelOpen()) window.__codexRingsideBackground?.togglePanel(nativeTrigger);
-      hideTooltip(); // ArrowDown still reaches the native usage-menu handler.
-    } else if (interceptBackground(event)) {
-      if (!event.repeat) togglePanel();
-    }
+      pinTooltip();
+      (usageButton.hidden ? effortButton : usageButton).focus();
+    } else togglePinned();
   };
   function bindTarget(target) {
     if (eventTarget === target) return;
     const listeners = { mouseenter: scheduleTooltip, mouseleave: scheduleHide, focus: showTooltip,
-      blur: onBlur, pointerdown: onPointerDown, keydown: onKeyDown, click: onClick, contextmenu: onContextMenu,
+      blur: onBlur, pointerdown: onPointerDown, keydown: onKeyDown, click: onClick, contextmenu: onClick,
       pointerover: suppressNativeTooltip, pointermove: suppressNativeTooltip, focusin: suppressNativeTooltip };
     for (const [name, handler] of Object.entries(listeners)) {
       const capture = ['pointerdown', 'keydown', 'click', 'contextmenu'].includes(name);
@@ -610,7 +638,7 @@ function installCodexRingsideCard(createUsageView, createForecastView) {
   });
   const resizeObserver = new ResizeObserver(schedulePlacement);
   const onEscape = event => {
-    if (event.key !== 'Escape' || tooltip.hidden) return;
+    if (event.key !== 'Escape') return;
     if (tooltip.contains(document.activeElement)) {
       suppressFocusTooltip = true;
       eventTarget?.focus();
@@ -619,7 +647,7 @@ function installCodexRingsideCard(createUsageView, createForecastView) {
     hideTooltip();
   };
   const onOutsidePointer = event => {
-    if (!tooltip.contains(event.target)) hideTooltip();
+    if (!tooltip.contains(event.target) && !eventTarget?.contains(event.target)) hideTooltip();
   };
 
   observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true,

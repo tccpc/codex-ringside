@@ -4,6 +4,7 @@ function ringsidePanelStyle() {
     color-scheme: dark;
     --paper: #212324; --ink: #f2f4f4; --muted: #b0b5b7; --soft: #2c2f30;
     --edge: #3b3e3f; --raised: #434647; --track: #55595a;
+    --canvas: #191b1c;
     --tint: #203b34; --accent: #65dfb9; --on: #18a77b; --shadow: #0006;
   `;
   return `
@@ -11,6 +12,7 @@ function ringsidePanelStyle() {
       color-scheme: light;
       --paper: #fff; --ink: #1b2224; --muted: #656e71; --soft: #f4f5f5;
       --edge: #e5e8e8; --raised: #fff; --track: #cdd3d3;
+      --canvas: #f5f6f6;
       --tint: #ebf8f3; --accent: #087c60; --on: #008967; --shadow: #152b2921;
       --gutter: 20px;
       position: fixed; z-index: 2147483000; width: min(426px, 100vw - 16px);
@@ -34,6 +36,10 @@ function ringsidePanelStyle() {
       & .ringside-brand { display: flex; gap: 7px; align-items: center; margin-right: auto;
         font-size: 16px; font-weight: 650; letter-spacing: -.4px; }
       & .ringside-brand svg { width: 23px; height: 23px; color: var(--accent); stroke-width: 2.2; }
+      & .ringside-back { display: flex; align-items: center; gap: 5px; margin-right: auto; white-space: nowrap;
+        padding: 5px; margin-left: -5px; border-radius: 7px; font-weight: 500; color: var(--muted); }
+      & .ringside-back:hover { background: var(--soft); color: var(--ink); }
+      & .ringside-editor-title { position: absolute; left: 50%; transform: translateX(-50%); font-size: 14px; font-weight: 600; }
       & .ringside-close { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; color: var(--muted); }
       & .ringside-close:hover { background: var(--soft); color: var(--ink); }
       & .ringside-segments { display: flex; gap: 2px; padding: 3px; border-radius: 10px; background: var(--soft); }
@@ -197,15 +203,83 @@ function ringsidePanelStyle() {
       & .ringside-check:has(:checked) { border-color: color-mix(in srgb, var(--accent) 32%, transparent); background: var(--tint); }
       & .ringside-check:has(:checked) svg { color: var(--accent); }
       & .ringside-check:hover { border-color: var(--accent); }
-      & .ringside-field { display: flex; align-items: center; gap: 8px; }
-      & .ringside-field-label { flex: 0 0 42px; color: var(--muted); }
-      & .ringside-field input { flex: 1; min-width: 0; accent-color: var(--on); }
-      & .ringside-field-value { flex: 0 0 42px; text-align: right; font-variant-numeric: tabular-nums; }
+      /* Keep the appearance overview compact. Only image editing needs a large preview and fine controls. */
+      & #ringside-page-appearance {
+        padding: 12px; background: var(--canvas);
+        --inset: 14px;
+      }
+      & .ringside-preferences {
+        background: var(--paper); border: 1px solid var(--edge); border-radius: 14px;
+        padding: 0 var(--inset);
+      }
+      & .ringside-preferences + .ringside-preferences { margin-top: 11px; }
+      & .ringside-preferences :is(.ringside-panel-title, .ringside-switch) { font-size: 13px; }
+      & .ringside-option-row { display: grid; align-items: center; grid-template-columns: 110px minmax(0, 1fr); padding-block: 10px; }
+      & .ringside-option-row:not([hidden]) + :is(.ringside-option-row, .ringside-section) { border-top: 1px solid var(--edge); }
+      & .ringside-option-row .ringside-segment { white-space: nowrap; padding: 4px 1px; }
+      & .ringside-backgrounds { display: flex; flex-direction: column; }
+      & .ringside-visual-options > .ringside-action { width: 100%; margin-bottom: 12px; }
+      & .ringside-image-preview {
+        position: relative; isolation: isolate; display: flex; justify-content: space-between; align-items: flex-end;
+        width: 100%; height: 90px; padding: 10px 11px; margin: 1px 0 13px; overflow: hidden;
+        border-radius: 10px; background: var(--soft) center 63% / cover no-repeat; color: white;
+        font: 500 12px/1.5 -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+      }
+      & .ringside-image-preview::before { content: ""; position: absolute; inset: 0; z-index: -1;
+        background: linear-gradient(transparent 25%, #09132114 48%, #091321aa); }
+      & .ringside-image-preview > span:first-child { line-height: 26px; font-variant-numeric: tabular-nums; }
+      & .ringside-edit-label { display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border-radius: 8px;
+        color: #162126; background: #fffffff2; box-shadow: 0 1px 4px #0002; }
+      & .ringside-edit-label svg { width: 14px; height: 14px; }
+      & .ringside-image-preview:hover .ringside-edit-label { background: white; color: #04795e; }
+      & .ringside-shortcuts, & .ringside-preferences > .ringside-section { padding-block: 13px; }
+      & .ringside-shortcuts > .ringside-group { margin-top: 11px; gap: 12px; }
+      & .ringside-shortcuts .ringside-group .ringside-group { gap: 5px; }
+      & .ringside-layouts { background: transparent; padding: 0; gap: 7px; }
+      & .ringside-layouts .ringside-segment {
+        display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+        min-width: 0; padding: 8px 2px 6px; border-radius: 9px; border: 1px solid var(--edge);
+        color: var(--muted); white-space: nowrap;
+      }
+      & .ringside-layouts svg { width: min(51px, 90%); height: 15px; stroke-width: 4; color: var(--muted); opacity: .68; }
+      & .ringside-layouts .ringside-segment[aria-checked="true"] {
+        background: var(--tint); border-color: var(--on); color: var(--accent); box-shadow: none;
+      }
+      & .ringside-layouts [aria-checked="true"] svg { color: var(--accent); opacity: 1; }
+      & .ringside-shortcut-extras {
+        display: grid; grid-template-columns: 1fr 1fr; border-top: 1px solid var(--edge); padding-top: 11px;
+      }
+      & .ringside-shortcut-extras .ringside-switch { font-size: 12.5px; font-weight: 500; }
+      & .ringside-shortcut-extras .ringside-switch:first-child { padding-right: 14px; }
+      & .ringside-shortcut-extras .ringside-switch + .ringside-switch {
+        border-left: 1px solid var(--edge); padding-left: 14px; border-radius: 0;
+      }
+      & .ringside-backgrounds > :is(.ringside-group, .ringside-hint, .ringside-tone) { margin-bottom: 12px; }
+      & [data-editing-image] .ringside-backgrounds { padding-top: var(--inset); }
+      & [data-editing-image] .ringside-hint { text-align: center; }
+      & .ringside-field { display: flex; align-items: center; gap: 10px; }
+      & .ringside-field-label { flex: 0 0 56px; color: var(--muted); white-space: nowrap; }
+      & .ringside-field input {
+        flex: 1; min-width: 0; height: 20px; appearance: none; background: transparent; padding: 0; border: 0;
+      }
+      & .ringside-field input::-webkit-slider-runnable-track {
+        height: 4px; border-radius: 4px; background: linear-gradient(to right, var(--on) var(--filled), var(--edge) var(--filled));
+      }
+      & .ringside-field input::-webkit-slider-thumb {
+        appearance: none; width: 14px; height: 14px; margin-top: -5px; border-radius: 50%;
+        background: white; border: 2px solid var(--on); box-shadow: 0 1px 3px #0002;
+      }
+      & .ringside-field input:hover::-webkit-slider-thumb { box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 12%, transparent); }
+      & .ringside-field-value { flex: 0 0 42px; text-align: right; font-size: 12px; font-weight: 550; font-variant-numeric: tabular-nums; }
       & .ringside-actions { display: flex; flex-wrap: wrap; gap: 6px; }
       & .ringside-action { flex: 1; padding: 5px 6px; border: 1px solid var(--edge); border-radius: 9px; white-space: nowrap; }
       & .ringside-action:hover { border-color: var(--accent); }
       & .ringside-action-primary { color: white; background: var(--on); font-weight: 600; }
-      & .ringside-tone-title { cursor: pointer; color: var(--muted); }
+      & .ringside-tone-title { display: flex; align-items: center; justify-content: space-between;
+        cursor: pointer; color: var(--ink); font-weight: 500; border-top: 1px solid var(--edge); padding-top: 10px; }
+      & .ringside-tone-title::after { content: ""; width: 6px; height: 6px; margin-right: 4px;
+        border: solid var(--muted); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+      & .ringside-tone[open] .ringside-tone-title::after { transform: rotate(225deg); }
       & .ringside-tone .ringside-field { margin-top: 6px; }
       @media (prefers-reduced-motion: no-preference) {
         & .ringside-knob::before { transition: transform 150ms ease; }
@@ -213,14 +287,29 @@ function ringsidePanelStyle() {
       }
       @media (max-width: 425px) {
         --gutter: 14px;
+        & #ringside-page-appearance { --inset: 11px; padding: 9px; }
+        & .ringside-option-row { grid-template-columns: 101px minmax(0, 1fr); }
+        & .ringside-option-row .ringside-segment { font-size: 11.5px; }
+        & .ringside-layouts { gap: 4px; }
+        & .ringside-shortcut-extras .ringside-switch:first-child { padding-right: 8px; }
+        & .ringside-shortcut-extras .ringside-switch + .ringside-switch { padding-left: 8px; }
         & .ringside-toolbar { gap: 8px; }
         & .ringside-toolbar .ringside-segment { padding-inline: 9px; }
         & .ringside-bounds .ringside-pair { gap: 8px; }
         & .ringside-bounds .ringside-choice { padding-left: 1px; }
         & .ringside-check { gap: 5px; padding-inline: 8px; }
       }
+      @media (max-width: 389px) {
+        & .ringside-option-row { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+        & .ringside-shortcut-extras { grid-template-columns: 1fr; gap: 9px; }
+        & .ringside-shortcut-extras .ringside-switch:first-child { padding-right: 0; }
+        & .ringside-shortcut-extras .ringside-switch + .ringside-switch { border: 0; padding-left: 0; }
+        & .ringside-layouts .ringside-segment { font-size: 11.5px; }
+        & .ringside-actions { gap: 4px; }
+        & .ringside-action { padding-inline: 4px; font-size: 12px; }
+      }
       @media (max-width: 350px) {
-        & .ringside-brand { font-size: 0; gap: 0; }
+        & .ringside-brand, & .ringside-back { font-size: 0; gap: 0; }
         & .ringside-check svg { display: none; }
         & .ringside-bounds .ringside-choice { flex-direction: column; }
       }

@@ -37,7 +37,7 @@ const IMAGE_EDITS = { layout: 'cover', zoom: 100, x: 50, y: 30, crop: null, brig
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
 const EXECUTION_FLAGS = ['autoModel', 'autoSpeed', 'allowFast', 'allowUltrafast'];
 const EXECUTION_MODELS = ['simpleModel', 'regularModel', 'complexModel'];
-const CONFIG_KEYS = ['taskTabs', 'quickPicker', 'quickPickerLayout', 'quickPickerModels', 'compactModelButton',
+const CONFIG_KEYS = ['taskTabs', 'quickPicker', 'throughput', 'quickPickerLayout', 'quickPickerModels', 'compactModelButton',
   'resetForecast', 'resetForecastThreshold',
   'autoEffort', 'effortMin', 'effortMax', 'effortJudge',
   ...EXECUTION_FLAGS, ...EXECUTION_MODELS, 'modelMin', 'modelMax',
@@ -138,6 +138,7 @@ function normalizeBackground(raw, changes = raw) {
     ...(raw?.quickPicker === false ? { quickPicker: false } : {}),
     ...(['scale', 'minimal', 'model'].includes(raw?.quickPickerLayout) ? { quickPickerLayout: raw.quickPickerLayout } : {}),
     ...normalizeQuickPickerModels(raw?.quickPickerModels),
+    ...(raw?.throughput === true ? { throughput: true } : {}),
     ...(raw?.compactModelButton === false ? { compactModelButton: false } : {}),
     ...normalizeResetForecast(raw),
     ...normalizeEffort(raw, changes),

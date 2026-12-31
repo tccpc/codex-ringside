@@ -1,6 +1,6 @@
 // Runs inside the Codex renderer. Must stay self-contained: cdp.cjs injects this file as text.
 function installCodexRingsideBackground() {
-  const VERSION = 28;
+  const VERSION = 29;
   const KEY = '__codexRingsideBackground';
   const ATTRIBUTE = 'data-ringside-background';
   const PAGE_LAYER = 'data-ringside-page-layer';
@@ -342,7 +342,12 @@ function installCodexRingsideBackground() {
   const compactHint = element('ringside-effort-hint', '开启后原生按钮只显示「…」。关闭后恢复模型名、强度和加速图标。');
   compactHint.id = 'ringside-compact-model-hint';
   compactSwitch.setAttribute('aria-describedby', compactHint.id);
-  compactOptions.append(quickLayouts.group, layoutHint, quickModels, compactSwitch, compactHint);
+  const showThroughput = () => config.quickPicker !== false && config.throughput === true;
+  const throughputSwitch = settingSwitch('显示生成速率', 'models', () => {
+    adjust({ throughput: config.throughput !== true });
+    flush();
+  });
+  compactOptions.append(quickLayouts.group, layoutHint, quickModels, compactSwitch, compactHint, throughputSwitch);
   quickSettings.append(quickSwitch, compactOptions);
 
   function effortToggle(label, key, icon) {
@@ -1207,6 +1212,7 @@ function installCodexRingsideBackground() {
     for (const [name, node] of quickLayouts.buttons) node.setAttribute('aria-checked', String(name === layout));
     if (layoutHint.textContent !== layoutHelp[layout]) layoutHint.textContent = layoutHelp[layout];
     renderQuickModels();
+    throughputSwitch.setAttribute('aria-checked', String(config.throughput === true));
     compactSwitch.setAttribute('aria-checked', String(config.compactModelButton !== false));
     for (const [name, node] of themes.buttons) node.setAttribute('aria-checked', String(name === theme));
     for (const [name, node] of sources.buttons) node.setAttribute('aria-checked', String(name === source));
@@ -1253,6 +1259,7 @@ function installCodexRingsideBackground() {
     window.__ringsideTaskTabs?.configure(config.taskTabs);
     window.__ringsideQuickPicker?.configure(config.quickPicker !== false, config.compactModelButton !== false,
       config.quickPickerLayout ?? 'effort', getQuickPickerModels());
+    window.__ringsideMeter?.configure(showThroughput());
     const nextJudge = config.autoEffort === true ? config.effortJudge ?? '' : '';
     if (activeJudge !== nextJudge) effortMessage = '';
     activeJudge = nextJudge;
@@ -1630,6 +1637,7 @@ function installCodexRingsideBackground() {
     getTaskTabs: () => config.taskTabs,
     getResetForecast: () => config.resetForecast !== false,
     getResetForecastThreshold: () => config.resetForecastThreshold ?? 40,
+    getThroughput: showThroughput,
     getQuickPicker: () => config.quickPicker !== false,
     getQuickPickerLayout: () => config.quickPickerLayout ?? 'effort',
     getQuickPickerModels,

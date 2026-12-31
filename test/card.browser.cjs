@@ -3024,3 +3024,348 @@ test('reset forecast badge reacts to scheduled, hint, high and landed states, ma
   assert.equal(await page.locator('#codex-ringside-tooltip .ringside-view-tabs').isVisible(), false);
   assert.equal(await page.locator('#codex-ringside-tooltip .ringside-forecast-strip').isVisible(), false);
 });
+
+test('throughput follows the active composer, stays open over the gap and tears down', async () => {
+  await mountDraft(false, models);
+  await layoutQuickPicker(true);
+  assert.equal(await page.evaluate(() => window.__ringsideMeter.target()), null);
+  await page.evaluate(() => window.setBackground({ throughput: true }));
+  const data = { speed: '42.3', live: true, n: 123, span: 10, seconds: 3, tool: 0 };
+  const update = id => page.evaluate(({ id, data }) => {
+    const meter = window.__ringsideMeter;
+    meter.render({ ...meter.target(), id }, data);
+  }, { id, data });
+  assert.equal(await page.evaluate(() => window.__ringsideMeter.target().id), 'thread-a');
+  await update('thread-a');
+  const chip = page.locator('#ringside-throughput');
+  const details = chip.locator('aside');
+  await chip.hover();
+  await details.waitFor();
+  assert.equal(await details.getByText('每周额度', { exact: false }).count(), 0);
+  await details.hover();
+  await page.waitForTimeout(300);
+  assert.ok(await details.isVisible());
+  await update('old-thread');
+  assert.equal(await chip.count(), 1);
+  assert.match(await chip.innerText(), /42.3 tok/);
+  await update('thread-a');
+  await page.evaluate(() => window.setBackground({ throughput: false }));
+  assert.equal(await chip.count(), 0);
+  await page.evaluate(() => window.setBackground({ throughput: true }));
+  assert.equal(await chip.innerText(), '— tok/s');
+  await page.evaluate(() => window.__ringsideQuickPicker.destroy());
+  assert.equal(await chip.count(), 0);
+});
+
+test('throughput reserves space until measured, ignores late data and restores per-thread speed', async () => {
+  await mountDraft(false, models);
+  await layoutQuickPicker(true);
+  assert.equal(await page.evaluate(() => window.__ringsideMeter.target()), null);
+  await page.evaluate(() => window.setBackground({ throughput: true }));
+  const frames = await page.evaluate(async () => {
+    const { root, button, owner } = window.nativeDraft;
+    const paint = () => new Promise(resolve => requestAnimationFrame(resolve));
+    const data = { speed: '31.5', live: false, n: 123, span: 10, seconds: 4, tool: 0 };
+    const meter = window.__ringsideMeter;
+    function setThread(id) {
+      owner.memoizedProps.conversationId = owner.updateQueue.memoCache.data[0][1].conversationId = id;
+      window.__ringsideQuickPicker.place();
+    }
+    const chip = () => document.querySelector('[data-ringside-quick-picker]')?.shadowRoot
+      ?.getElementById('ringside-throughput') ?? document.getElementById('ringside-throughput');
+    const visible = () => !!chip()?.checkVisibility({ visibilityProperty: true });
+    meter.render({ ...meter.target(), id: 'thread-a' }, data);
+    const state = [visible()];
+    const next = root.cloneNode(true);
+    next.querySelector('[data-ringside-quick-picker]').remove();
+    const replacement = next.querySelector('[data-composer-navigation-target=reasoning]');
+    root.remove();
+    await paint();
+    state.push(visible());
+    document.querySelector('main').append(next);
+    await paint();
+    meter.render({ ...meter.target(), id: 'thread-a' }, data);
+    state.push(visible());
+    replacement.__reactFiber$fixture = button.__reactFiber$fixture;
+    owner.return.stateNode = next;
+    setThread('thread-b');
+    await paint();
+    state.push(chip()?.firstChild.data);
+    meter.render({ ...meter.target(), id: 'thread-a' }, data);
+    state.push(chip()?.firstChild.data);
+    const width = 80;
+    meter.render(meter.target(), { ...data, speed: '25.2' });
+    await paint();
+    state.push(visible(), chip().getBoundingClientRect().right < replacement.getBoundingClientRect().left);
+    state.push(chip().offsetWidth >= width);
+    setThread('thread-a');
+    state.push(chip()?.firstChild.data);
+    return state;
+  });
+  assert.deepEqual(frames, [true, false, false, '— tok/s', '— tok/s', true, true, true, '31.5 tok/s']);
+});
+
+test('live message start is scoped to the active turn, retained once and replaced by official TTFT', async () => {
+  await mountDraft(false, models);
+  await layoutQuickPicker(true);
+  await page.evaluate(() => window.setBackground({ throughput: true }));
+  const results = await page.evaluate(() => {
+    const meter = window.__ringsideMeter;
+    const start = Date.now() - 12000;
+    const send = (turnId, type, delay, threadId = 'thread-a', origin = location.origin) => {
+      const params = { threadId, turnId, item: { type }, startedAtMs: start + delay };
+      window.dispatchEvent(new MessageEvent('message', { source: window, origin,
+        data: { type: 'mcp-notification', method: 'item/started', params } }));
+    };
+    const read = () => document.querySelector('[data-ringside-quick-picker]').shadowRoot
+      .getElementById('ringside-throughput').querySelector('aside').textContent;
+    const draw = (turnId, patch) => meter.render(meter.target(),
+      { turnId, startedAt: start, live: true, seconds: 12, tool: 0, speed: '32.1', span: 5, n: 160, ...patch });
+    draw('a');
+    send('other', 'agentMessage', 20);
+    send('a', 'agentMessage', 10, 'thread-b');
+    send('a', 'agentMessage', 100, 'thread-a', 'https://example.com');
+    const pending = read();
+    send('a', 'agentMessage', 3162);
+    const live = read();
+    send('a', 'agentMessage', 9000);
+    draw('a');
+    const duplicate = read();
+    draw('a', { ttft: 3199, live: false });
+    const final = read();
+    send('b', 'reasoning', 100);
+    send('b', 'agentMessage', 5000);
+    draw('b');
+    const thinking = read();
+    draw('c', { blockedAt: start + 2000 });
+    send('c', 'agentMessage', 4000);
+    const tools = read();
+    meter.reset();
+    draw('a');
+    return { pending, live, duplicate, final, thinking, tools, reset: read() };
+  });
+  assert.match(results.pending, /首 Token 延迟—/);
+  assert.match(results.live, /≈ 3\.16 秒/);
+  assert.equal(results.duplicate, results.live);
+  assert.match(results.final, /首 Token 延迟3\.20 秒/);
+  assert.doesNotMatch(results.final, /≈/);
+  assert.match(results.thinking, /首段回复耗时5\.00 秒/);
+  assert.match(results.tools, /首 Token 延迟—/);
+  assert.match(results.reset, /首 Token 延迟—/);
+});
+
+test('a draft keeps the same label width and eight metric rows without invented values', async () => {
+  await mountDraft(false, models);
+  await layoutQuickPicker();
+  await page.evaluate(() => window.setBackground({ throughput: true }));
+  const chip = page.locator('#ringside-throughput');
+  await chip.hover();
+  const tip = chip.locator('aside');
+  const empty = await tip.innerText();
+  assert.equal((empty.match(/—/g) || []).length, 8);
+  assert.doesNotMatch(empty, /等待|暂无|测速中|历史参考|已完成/);
+  assert.equal(await chip.evaluate(e => e.firstChild.data), '— tok/s');
+  const width = (await chip.boundingBox()).width;
+  const height = (await tip.boundingBox()).height;
+  await layoutQuickPicker(true);
+  await page.evaluate(() => {
+    const meter = window.__ringsideMeter;
+    meter.render(meter.target(), { n: 210, speed: '42.0', span: 5, seconds: 8, tool: 0, live: true });
+  });
+  await chip.hover();
+  assert.equal((await chip.boundingBox()).width, width);
+  assert.equal((await tip.boundingBox()).height, height);
+  for (const patch of [null, { n: 0, speed: null }, { speed: null }, { group: 'other' }]) {
+    await page.evaluate(patch => {
+      const meter = window.__ringsideMeter;
+      meter.render(meter.target(), patch && {n: 5, speed: '10.0', ...patch});
+    }, patch);
+    assert.equal(await chip.evaluate(e => e.firstChild.data), '— tok/s');
+  }
+  await page.evaluate(() => {
+    const meter = window.__ringsideMeter;
+    meter.render(meter.target(), {n: 20, speed: '20.0', firstMessage: 2000, startedAt: 1000, live: false});
+  });
+  assert.match(await tip.textContent(), /首 Token 延迟—/);
+});
+
+test('Escape keeps the throughput panel closed until pointer re-entry', async () => {
+  await mountDraft(false, models);
+  await layoutQuickPicker(true);
+  await page.evaluate(() => window.setBackground({ throughput: true }));
+  const chip = page.locator('#ringside-throughput');
+  const details = chip.locator('aside');
+  await chip.hover();
+  await chip.focus();
+  await details.waitFor();
+  await page.keyboard.press('Escape');
+  assert.equal(await details.isVisible(), false);
+  await page.evaluate(() => {
+    const meter = window.__ringsideMeter;
+    meter.render(meter.target(), { n: 40, speed: '40.0', live: true });
+  });
+  assert.equal(await details.isVisible(), false);
+  await page.mouse.move(0, 0);
+  await chip.hover();
+  assert.ok(await details.isVisible());
+});
+
+test('throughput shares the toolbar row across continuous fractional resizes', async () => {
+  await mountDraft(false, models);
+  await layoutQuickPicker(true);
+  await page.evaluate(() => window.setBackground({ throughput: true }));
+  const result = await page.evaluate(async () => {
+    const { root } = window.nativeDraft;
+    const picker = window.__ringsideQuickPicker;
+    const meter = window.__ringsideMeter;
+    const widths = Array.from({ length: 42 }, (_, i) => 810.5 - i * 13.25);
+    let visible = 0, hidden = 0;
+    for (const width of [...widths, ...widths.reverse()]) {
+      root.style.width = width + 'px';
+      // Exercise the real ResizeObserver and scheduled layout, without forcing place().
+      await new Promise(resolve => requestAnimationFrame(resolve));
+      const target = meter.target();
+      if (target) meter.render(target, { n: 120, speed: width > 510 ? '129.9' : '32.1', live: true });
+      await new Promise(resolve => requestAnimationFrame(resolve));
+      const { bar, shadow } = picker.meterLayout();
+      const chip = shadow.getElementById('ringside-throughput');
+      if (!chip?.offsetWidth) { hidden++; continue; }
+      visible++;
+      const rect = chip.getBoundingClientRect();
+      if (!bar.contains(chip) || rect.left < document.querySelector('#permissions').getBoundingClientRect().right)
+        throw Error('Throughput outside toolbar bounds at width ' + width);
+      for (const button of bar.querySelectorAll('button')) {
+        if (button.offsetWidth && rect.right > button.getBoundingClientRect().left + 0.5)
+          throw Error('Overlapping control at width ' + width);
+      }
+    }
+    return { visible, hidden };
+  });
+  assert.ok(result.visible > 20 && result.hidden > 0, JSON.stringify(result));
+});
+
+test('throughput yields before any shortcut is compressed or hidden', async () => {
+  await mountDraft(false, models);
+  await layoutQuickPicker(true);
+  const compare = await page.evaluate(async () => {
+    const picker = window.__ringsideQuickPicker;
+    const widths = [820, 740, 690, 650, 620, 600, 570, 530, 480, 420, 360, 820];
+    async function sample(throughput) {
+      await window.setBackground({ throughput });
+      return widths.map(width => {
+        window.nativeDraft.root.style.width = width + 'px';
+        picker.place();
+        const { bar, meterSlot } = picker.meterLayout();
+        const buttons = [...bar.querySelectorAll('button')].map(button => {
+          const rect = button.getBoundingClientRect();
+          return [rect.left, rect.width];
+        });
+        return { buttons, size: bar.className, visible: !!meterSlot.offsetWidth };
+      });
+    }
+    return [await sample(false), await sample(true)];
+  });
+  const [off, on] = compare;
+  assert.ok(on[0].visible && on.at(-1).visible);
+  assert.ok(on.some(row => !row.visible && row.size === 'bar'));
+  assert.deepEqual(on.map(row => ({ ...row, visible: false })), off);
+  assert.ok(on.every(row => !row.visible || row.size === 'bar'));
+});
+
+test('continuous requests retain recent speed across remounts but reset turn details', async () => {
+  await mountDraft(false, models);
+  await layoutQuickPicker(true);
+  await page.evaluate(() => window.setBackground({ throughput: true }));
+  const frames = await page.evaluate(() => {
+    const meter = window.__ringsideMeter;
+    const target = meter.target();
+    const shadow = window.__ringsideQuickPicker.meterLayout().shadow;
+    const chip = () => shadow.getElementById('ringside-throughput');
+    const label = () => chip().firstChild.data;
+    meter.render(target, { end: true, n: 100, speed: '50.0', avg: '50.0', ttft: 200, active: 2000 });
+    const result = [label()];
+    meter.render(target, { live: true, n: 0, speed: '50.0', span: 2, active: 0, ttft: null });
+    result.push(label(), chip().querySelector('aside').textContent);
+    meter.clear();
+    meter.sync(shadow);
+    result.push(label());
+    meter.render(target, { live: true, n: 40, speed: '46.7', avg: '40.0' });
+    result.push(label());
+    meter.render(target, null);
+    result.push(label());
+    return result;
+  });
+  const details = frames.splice(2, 1)[0];
+  assert.deepEqual(frames, ['50.0 tok/s', '50.0 tok/s', '50.0 tok/s', '46.7 tok/s', '— tok/s']);
+  assert.match(details, /近期均速近 2 秒50\.0tok\/s/);
+  assert.match(details, /本轮均速—tok\/s/);
+  assert.match(details, /输出 Token—首 Token 延迟—生成耗时—/);
+});
+
+test('same-thread send keeps the label inert until the native picker recovers', async () => {
+  await mountDraft(false, models);
+  await layoutQuickPicker(true);
+  await page.evaluate(() => window.setBackground({ throughput: true }));
+  const frames = await page.evaluate(async () => {
+    const { root, button, selection, picker, owner } = window.nativeDraft;
+    const meter = window.__ringsideMeter;
+    const shortcuts = window.__ringsideQuickPicker;
+    const { shadow } = shortcuts.meterLayout();
+    const target = meter.target();
+    meter.render(target, { n: 100, speed: '50.0', end: true });
+    const chip = () => shadow.getElementById('ringside-throughput');
+    const initial = chip();
+    const label = () => chip()?.firstChild.data;
+    initial.focus();
+    const tip = initial.querySelector('aside');
+    const open = () => tip.matches(':popover-open');
+    const paint = () => new Promise(resolve => requestAnimationFrame(resolve));
+    const samples = [];
+    root.querySelector('#send').addEventListener('click', () => { button.disabled = true; });
+    root.querySelector('#send').click();
+    const during = async () => {
+      shortcuts.place();
+      for (let i = 0; i < 3; i++) {
+        await paint();
+        meter.render(target, null); // Late poll must not replace the held value.
+        samples.push([label(), chip() === initial, !!chip()?.offsetWidth, meter.target(), open()]);
+      }
+    };
+    await during();
+    button.disabled = false;
+    selection.modelSettings.isLoading = true;
+    delete button.dataset.selectedReasoningEffort;
+    await during();
+    selection.modelSettings.isLoading = false;
+    button.dataset.selectedReasoningEffort = picker.reasoningEffort;
+    shortcuts.place();
+    const restored = label();
+    meter.render(meter.target(), { n: 90, speed: '45.0', live: true });
+    const updated = label();
+    button.disabled = true;
+    owner.memoizedProps.conversationId = owner.updateQueue.memoCache.data[0][1].conversationId = 'thread-b';
+    shortcuts.place();
+    return { samples, restored, updated, removed: !chip() };
+  });
+  for (const sample of frames.samples) assert.deepEqual(sample, ['50.0 tok/s', true, true, null, false]);
+  assert.equal(frames.restored, '50.0 tok/s');
+  assert.equal(frames.updated, '45.0 tok/s');
+  assert.equal(frames.removed, true);
+});
+
+test('throughput label follows the width allocated by the shortcut bar', async () => {
+  await mountDraft(false, models);
+  await layoutQuickPicker(true);
+  await page.evaluate(() => window.setBackground({ throughput: true }));
+  const widths = await page.evaluate(() => {
+    const { meterSlot, shadow } = window.__ringsideQuickPicker.meterLayout();
+    const chip = shadow.getElementById('ringside-throughput');
+    const measure = () => [meterSlot.offsetWidth, chip.offsetWidth];
+    const initial = measure();
+    meterSlot.style.width = '96px';
+    const meter = window.__ringsideMeter;
+    meter.render(meter.target(), { n: 100, speed: '123.4', live: true });
+    return [initial, measure()];
+  });
+  assert.deepEqual(widths, [[80, 80], [96, 96]]);
+});

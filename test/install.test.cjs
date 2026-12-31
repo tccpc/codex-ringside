@@ -262,8 +262,11 @@ test('automatic update settings and diagnostic history survive reinstall', async
   const h = harness(); h.seed(h.current, { observe: true });
   const settings = path.join(h.current.installDir, 'settings.json');
   write(settings, { ...json(settings), autoUpdate: false });
+  const boundary = path.join(h.current.installDir, 'throughput-login.json');
+  write(boundary, { scope: 'test', since: 1, confirmed: 2 });
   write(path.join(h.current.installDir, 'update-state.json'), { lastCheckedAt: 1234, nextCheckAt: 5678 });
   await install(h.options);
+  assert.deepEqual(json(boundary), { scope: 'test', since: 1, confirmed: 2 });
   assert.equal(json(settings).autoUpdate, false);
   assert.deepEqual(json(path.join(h.current.installDir, 'update-state.json')), { lastCheckedAt: 1234, nextCheckAt: 5678 });
 });

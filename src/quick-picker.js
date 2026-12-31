@@ -91,7 +91,7 @@ function ringsideQuickSpeeds({ picker, entries }, rows, current, effort) {
 
 function installRingsideQuickPicker(settings) {
   const KEY = '__ringsideQuickPicker';
-  const VERSION = 12;
+  const VERSION = 13;
   if (window[KEY]?.version === VERSION) return window[KEY].place();
   window[KEY]?.destroy?.();
 
@@ -155,8 +155,8 @@ function installRingsideQuickPicker(settings) {
       position: absolute; transform: translate(-100%, -50%); width: max-content;
       --pad: 8px; --gap: 9px;
     }
-    .bar[hidden], .bar[data-hide-meter] > .throughput { display: none; }
-    .throughput { flex: none; width: 80px; margin-right: var(--gap); }
+    .bar[hidden], .bar:not([data-meter]) > .throughput { display: none; }
+    .throughput { flex: none; width: 80px; margin-right: max(6px, var(--gap)); }
     button {
       appearance: none; justify-content: center; gap: 4px; cursor: pointer;
       border: 0; border-radius: 8px; background: transparent; color: inherit;
@@ -200,6 +200,7 @@ function installRingsideQuickPicker(settings) {
     .bar.small { gap: 6px; }
     .bar .speeds:empty { display: none; }
     .bar.snug { --pad: 5px; --gap: 4px; }
+    .bar.snug[data-meter] { --pad: 4px; }
     .dense .model svg, .bar.pair .model:not(.more) + .model:not(.more),
     .bar.compact .model:not(.more), .bar.small .efforts,
     .bar.tiny .speeds button[aria-pressed=false], .bar.tiny .version { display: none; }
@@ -663,6 +664,20 @@ function installRingsideQuickPicker(settings) {
     }
   }
 
+  function fitBar(available, showMeter) {
+    bar.className = 'bar';
+    bar.toggleAttribute('data-meter', showMeter);
+    // Tighten spacing and drop decorative icons before giving up the rate.
+    // Only the pass without the meter may hide a shortcut.
+    const sizes = showMeter ? ['snug', 'dense'] : ['snug', 'dense', 'pair', 'compact', 'small', 'tiny'];
+    for (const size of sizes) {
+      if (bar.offsetWidth <= available) return true;
+      if (size === 'pair' && models.childElementCount < 3) continue;
+      bar.classList.add(size);
+    }
+    return bar.offsetWidth <= available;
+  }
+
   // Measure from the fixed right edge of the trigger, which doesn't move
   // as the native label changes length. Leave room for the context meter.
   function positionBar(root) {
@@ -695,16 +710,7 @@ function installRingsideQuickPicker(settings) {
       if (space != null) bar.removeAttribute('data-automatic');
       space = available;
       bar.hidden = false;
-      bar.className = 'bar';
-      // Drop the optional label before tightening shortcut spacing.
-      bar.removeAttribute('data-hide-meter');
-      if (withMeter && bar.offsetWidth > space) bar.setAttribute('data-hide-meter', '');
-      for (const size of ['snug', 'dense', 'pair', 'compact', 'small', 'tiny']) {
-        if (bar.offsetWidth <= space) break;
-        if (size === 'pair' && models.childElementCount < 3) continue;
-        bar.classList.add(size);
-      }
-      bar.hidden = bar.offsetWidth > space;
+      if (!withMeter || !fitBar(space, true)) bar.hidden = !fitBar(space, false);
       condense(compactNative && !bar.hidden);
       if (!bar.hidden) {
         highlight(models);

@@ -6,7 +6,8 @@ function ringsideRateGroup(model, tier) {
 if (typeof window === 'undefined' && typeof module !== 'undefined') module.exports = { ringsideRateGroup };
 
 function installRingsideMeter() {
-  if (window.__ringsideMeter?.version === 1) return;
+  const VERSION = 2;
+  if (window.__ringsideMeter?.version === VERSION) return;
   window.__ringsideMeter?.destroy?.();
   const layout = () => window.__ringsideQuickPicker?.meterLayout?.();
   let timer;
@@ -96,14 +97,13 @@ function installRingsideMeter() {
       el = document.createElement('span');
       el.id = key;
       el.style.cssText =
-        'position:relative;font:500 11px/20px -apple-system,sans-serif;font-variant-numeric:tabular-nums;white-space:nowrap;padding:0 6px;border-radius:6px;color:var(--color-text-secondary,currentColor);background:color-mix(in srgb,currentColor 6%,transparent);';
+        'position:relative;white-space:nowrap;color:var(--color-text-secondary,currentColor);background:color-mix(in srgb,currentColor 6%,transparent);';
       el._thread = id;
       el._group = group;
       meterSlot.append(el);
     }
     const btn = bar.querySelector('button');
-    const font = getComputedStyle(btn || bar);
-    const inset = parseFloat(font.borderTopWidth) || 2;
+    const inset = parseFloat(getComputedStyle(btn || bar).borderTopWidth) || 2;
     const height = bar.offsetHeight - inset * 2;
     Object.assign(el.style, {
       cursor: 'default',
@@ -115,7 +115,6 @@ function installRingsideMeter() {
       boxSizing: 'border-box',
       justifyContent: 'center',
       height: height + 'px',
-      font: font.font,
       borderRadius: '7px',
       padding: '0 6px'
     });
@@ -184,7 +183,8 @@ function installRingsideMeter() {
       el.append(dot);
     }
     dot.style.display = live && speed !== '—' ? 'block' : 'none';
-    el.style.fontSize = label.length > 10 ? '10px' : font.fontSize;
+    // Inherit the bar's font. The first button can be a scale tick with font-size: 0.
+    el.style.fontSize = label.length > 10 ? '10px' : '';
     const theme = getComputedStyle(menu);
     const timing = m && latency(id, m);
     displayed = { request, data: m };
@@ -267,7 +267,7 @@ function installRingsideMeter() {
   }
 
   window.__ringsideMeter = {
-    version: 1,
+    version: VERSION,
     target,
     reset() {
       clear();

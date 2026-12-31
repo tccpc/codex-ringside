@@ -42,70 +42,93 @@ const hover = async () => {
   await page.locator('#codex-ringside-tooltip').waitFor({ state: 'visible' });
 };
 
-test('left click opens the original background panel without opening the native pointerdown menu', async () => {
+async function openSettings(name) {
+  await page.locator('#native-usage').click();
+  await page.locator('#codex-ringside-tooltip').getByRole('button', { name, exact: true }).click();
+}
+
+test('click pins the hover panel until a second click, Escape or an outside click', async () => {
   assert.equal((await status()).placed, true);
   assert.equal(await page.locator('#codex-ringside-card').count(), 1);
   assert.equal(await page.locator('#native-usage > [data-transition-phase]').isVisible(), false);
   assert.equal(await page.locator('#codex-ringside-card [role="meter"]').count(), 2);
-  await page.locator('#native-usage').click();
-  assert.equal(await page.locator('#native-menu').isVisible(), false);
-  assert.equal(await page.locator('#codex-ringside-panel').isVisible(), true);
-  assert.equal(await page.locator('#codex-ringside-tooltip').isVisible(), false);
-  assert.equal(await page.locator('#codex-ringside-panel').getByRole('radio', { name: '图片', exact: true }).isVisible(), true);
-  assert.equal(await page.evaluate(() => window.nativeOpens), 0);
-  await page.locator('#native-usage').click();
+  const ring = page.locator('#native-usage');
+  const tip = page.locator('#codex-ringside-tooltip');
+  await ring.hover();
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(400);
+  assert.equal(await tip.isVisible(), false);
+  await hover();
+  await page.mouse.move(800, 20);
+  await tip.waitFor({ state: 'hidden', timeout: 1500 });
+  await hover();
+  await ring.click();
+  await page.mouse.move(800, 20);
+  await page.waitForTimeout(250);
+  assert.equal(await tip.isVisible(), true);
   assert.equal(await page.locator('#codex-ringside-panel').isVisible(), false);
+  await ring.click();
+  assert.equal(await tip.isVisible(), false);
+  await ring.click();
+  await page.mouse.click(800, 20);
+  assert.equal(await tip.isVisible(), false);
+  await ring.click();
+  await page.keyboard.press('Escape');
+  assert.equal(await tip.isVisible(), false);
   assert.equal(await page.evaluate(() => window.nativeOpens), 0);
 });
 
-test('the separate usage action and ArrowDown preserve the native menu and manage-usage action', async () => {
+test('the usage action preserves the native menu and ArrowDown focuses it before activation', async () => {
   await hover();
-  await page.locator('#codex-ringside-tooltip').getByRole('button', { name: '用量菜单' }).click();
+  const action = page.locator('#codex-ringside-tooltip').getByRole('button', { name: '用量菜单' });
+  await action.click();
   assert.equal(await page.locator('#native-menu').isVisible(), true);
   assert.equal(await page.locator('#codex-ringside-panel').isVisible(), false);
+  assert.equal(await page.locator('#codex-ringside-tooltip').isVisible(), false);
   assert.equal(await page.evaluate(() => window.nativeOpens), 1);
   await page.locator('#manage-usage').click();
   assert.equal(await page.evaluate(() => window.managedUsage), true);
   await page.locator('#native-usage').focus();
   await page.keyboard.press('ArrowDown');
+  assert.equal(await action.evaluate(node => node === document.activeElement), true);
+  assert.equal(await page.evaluate(() => window.nativeOpens), 1);
+  await page.keyboard.press('Enter');
   assert.equal(await page.locator('#native-menu').isVisible(), true);
   assert.equal(await page.evaluate(() => window.nativeOpens), 2);
 });
 
-test('Enter, Space and accessible click all open background settings without duplicate toggles', async () => {
-  for (const key of ['Enter', 'Space']) {
-    await page.locator('#native-usage').focus();
-    await page.keyboard.press(key);
-    assert.equal(await page.locator('#codex-ringside-panel').isVisible(), true);
-    assert.equal(await page.locator('#native-menu').isVisible(), false);
-    await page.keyboard.press('Escape');
+test('keyboard, right click and accessible click pin the same panel without opening settings or the native menu', async () => {
+  const ring = page.locator('#native-usage');
+  const tip = page.locator('#codex-ringside-tooltip');
+  for (const activate of [
+    () => ring.click({ button: 'right' }),
+    () => ring.evaluate(button => button.click()),
+    ...['Enter', 'Space', 'Shift+F10', 'ContextMenu'].map(key => () => ring.press(key))
+  ]) {
+    await activate();
+    await page.mouse.move(800, 20);
+    await page.waitForTimeout(220);
+    assert.equal(await tip.isVisible(), true);
     assert.equal(await page.locator('#codex-ringside-panel').isVisible(), false);
+    assert.equal(await page.evaluate(() => window.nativeOpens), 0);
+    await page.keyboard.press('Escape');
+    assert.equal(await tip.isVisible(), false);
   }
-  await page.locator('#native-usage').evaluate(button => button.click());
-  assert.equal(await page.locator('#codex-ringside-panel').isVisible(), true);
-  assert.equal(await page.evaluate(() => window.nativeOpens), 0);
 });
 
-test('hover shows plan, balance, reset time and reset cards; settings stay clickable across the gap', async () => {
+test('hover shows quota details and both settings pages and the native menu are reachable across the gap', async () => {
   await page.evaluate(() => window.setState('single'));
   await hover();
-  const detail = await page.locator('#codex-ringside-tooltip').innerText();
+  const tip = page.locator('#codex-ringside-tooltip');
+  const detail = await tip.innerText();
   for (const text of ['Pro 套餐', '20%', '11/5 07:54 重置', '12,346', '重置卡：3 张可用']) assert.ok(detail.includes(text), text);
-  await page.locator('#codex-ringside-tooltip').getByRole('button', { name: '背景设置' }).hover();
+  assert.deepEqual(await tip.locator('.ringside-actions button').allTextContents(), ['自动选择', '外观与布局', '用量菜单']);
+  const appearance = tip.getByRole('button', { name: '外观与布局' });
+  await appearance.hover();
   await page.waitForTimeout(220);
-  await page.locator('#codex-ringside-tooltip').getByRole('button', { name: '背景设置' }).click();
-  assert.equal(await page.locator('#codex-ringside-panel').isVisible(), true);
-  assert.equal(await page.locator('#codex-ringside-tooltip').isVisible(), false);
-  assert.equal(await page.evaluate(() => window.nativeOpens), 0);
-});
-
-test('right click and Shift+F10 open background settings without opening the native menu', async () => {
-  await page.locator('#native-usage').click({ button: 'right' });
-  assert.equal(await page.locator('#codex-ringside-panel').isVisible(), true);
-  await page.keyboard.press('Escape');
-  await page.locator('#native-usage').focus();
-  await page.keyboard.press('Shift+F10');
-  assert.equal(await page.locator('#codex-ringside-panel').isVisible(), true);
+  await appearance.click();
+  assert.equal(await page.locator('#codex-ringside-panel').getByRole('radio', { name: '图片', exact: true }).isVisible(), true);
+  assert.equal(await tip.isVisible(), false);
   assert.equal(await page.evaluate(() => window.nativeOpens), 0);
 });
 
@@ -121,13 +144,16 @@ test('React trigger replacement, rail remount and fallback do not leave duplicat
     previous.replaceWith(next);
   });
   await page.waitForFunction(() => document.getElementById('native-usage').contains(document.getElementById('codex-ringside-card')));
-  await page.locator('#native-usage').click();
+  await openSettings('外观与布局');
   assert.equal(await page.locator('#codex-ringside-panel').isVisible(), true);
   assert.equal(await page.evaluate(() => window.nativeOpens), 0);
   await page.keyboard.press('Escape');
   await page.evaluate(() => document.getElementById('native-usage').remove());
   await page.waitForFunction(() => window.__codexRingsideCard.status().placed && !window.__codexRingsideCard.status().replacesNative);
   await page.locator('#codex-ringside-card').click();
+  const tip = page.locator('#codex-ringside-tooltip');
+  assert.equal(await tip.getByRole('button', { name: '用量菜单' }).count(), 0);
+  await tip.getByRole('button', { name: '自动选择' }).click();
   assert.equal(await page.locator('#codex-ringside-panel').isVisible(), true);
   await page.keyboard.press('Escape');
   await page.evaluate(() => {
@@ -166,7 +192,7 @@ test('a wide sidebar without a navigation rail keeps the usage button and backgr
   assert.equal(await usage.locator('#codex-ringside-card').count(), 1);
   assert.equal(await page.locator('#profile').getAttribute('data-codex-ringside-host'), null);
 
-  await usage.click();
+  await openSettings('外观与布局');
   assert.equal(await page.locator('#codex-ringside-panel').isVisible(), true);
   assert.equal(await page.evaluate(() => window.nativeOpens), 0);
   await page.keyboard.press('Escape');
@@ -215,7 +241,7 @@ test('tooltip fits a small viewport in both themes and Escape returns keyboard f
     const rect = await page.locator('#codex-ringside-tooltip').boundingBox();
     assert.ok(rect.x >= 0 && rect.y >= 0 && rect.x + rect.width <= 320 && rect.y + rect.height <= 320);
     assert.ok(rect.y + rect.height < (await page.locator('#native-usage').boundingBox()).y);
-    await page.locator('#codex-ringside-tooltip').getByRole('button', { name: '背景设置' }).focus();
+    await page.locator('#codex-ringside-tooltip').getByRole('button', { name: '外观与布局' }).focus();
     await page.keyboard.press('Escape');
     assert.equal(await page.locator('#codex-ringside-tooltip').isVisible(), false);
     assert.equal(await page.evaluate(() => document.activeElement.id), 'native-usage');
@@ -279,9 +305,41 @@ test('a narrow popover fits large token counts, dollar estimates and long task n
   await hover();
   const tip = page.locator('#codex-ringside-tooltip');
   assert.ok(await tip.getByRole('searchbox').isVisible());
-  for (const area of [tip, tip.locator('.ringside-summary'), tip.locator('.ringside-usage-list')]) {
+  const content = tip.locator('.ringside-content');
+  const footer = tip.locator('.ringside-actions');
+  const before = await footer.boundingBox();
+  assert.ok(before.y + before.height <= 480);
+  assert.ok(await content.evaluate(node => node.scrollHeight > node.clientHeight));
+  await content.evaluate(node => { node.scrollTop = node.scrollHeight; });
+  assert.deepEqual(await footer.boundingBox(), before);
+  for (const area of [tip, content, footer, tip.locator('.ringside-summary'), tip.locator('.ringside-usage-list')]) {
     assert.ok(await area.evaluate(node => node.clientWidth > 0 && node.scrollWidth <= node.clientWidth));
   }
+});
+
+test('Back restores the scrolled usage view and its focus while reopening starts at the top', async () => {
+  await page.setViewportSize({ width: 320, height: 380 });
+  await mockUsage();
+  await hover();
+  const tip = page.locator('#codex-ringside-tooltip');
+  const content = tip.locator('.ringside-content');
+  const action = tip.getByRole('button', { name: '自动选择' });
+  await tip.getByRole('button', { name: '近 7 天' }).click();
+  const offset = await content.evaluate(node => {
+    node.scrollTop = node.scrollHeight;
+    return node.scrollTop;
+  });
+  assert.ok(offset > 0);
+  await action.click();
+  await page.getByRole('button', { name: '返回用量面板' }).click();
+  await page.mouse.move(310, 370);
+  await page.waitForTimeout(250);
+  assert.equal(await action.evaluate(node => node === document.activeElement), true);
+  assert.equal(await content.evaluate(node => node.scrollTop), offset);
+  assert.equal(await tip.getByRole('button', { name: '近 7 天' }).getAttribute('aria-pressed'), 'true');
+  await page.keyboard.press('Escape');
+  await hover();
+  assert.equal(await content.evaluate(node => node.scrollTop), 0);
 });
 
 test('hover loads local usage on demand, switching models, quota cycles, and individual days', async () => {
@@ -400,7 +458,7 @@ test('a late or failed usage read cannot surface past task data or break the acc
   });
   assert.doesNotMatch(await tip.textContent(), /优化侧栏/);
   assert.match(await tip.innerText(), /暂时无法读取本机用量/);
-  await tip.getByRole('button', { name: '背景设置' }).click();
+  await tip.getByRole('button', { name: '外观与布局' }).click();
   assert.equal(await page.locator('#codex-ringside-panel').isVisible(), true);
 });
 
@@ -428,7 +486,11 @@ test('the macOS shell and opaque window layers stay behind custom backgrounds', 
     node.style.backgroundImage = 'linear-gradient(#222, #222)';
     node.insertAdjacentHTML('afterbegin', '<div data-app-shell-surface-backing style="position:absolute; inset:0 0 0 212px; pointer-events:none; background:#222"></div>');
   });
-  await page.addStyleTag({ content: '.macos-window-backdrop { position: fixed; inset: 0; z-index: -1; background: #222; }' });
+  await page.addStyleTag({ content: `
+    .macos-window-backdrop { position: fixed; inset: 0; z-index: -1; background: #222; }
+    [data-app-shell-surface-backing]::before { content: ""; position: absolute; inset: 0; z-index: -1; background: #171717; }
+  ` });
+  const backingFill = () => backing.evaluate(node => getComputedStyle(node, '::before').backgroundColor);
   await page.evaluate(() => {
     const nativeBackdrop = document.createElement('div');
     nativeBackdrop.className = 'macos-window-backdrop';
@@ -441,13 +503,14 @@ test('the macOS shell and opaque window layers stay behind custom backgrounds', 
   await page.evaluate(() => window.setBackground({ source: 'image', image: 'fixture.png' }));
   assert.equal((await background()).applied, true);
   assert.equal(await backing.evaluate(node => getComputedStyle(node).backgroundColor), 'rgba(0, 0, 0, 0)');
+  assert.equal(await backingFill(), 'rgba(0, 0, 0, 0)');
   assert.equal(await shell.evaluate(node => getComputedStyle(node).backgroundImage), 'none');
   assert.equal(await picture.isVisible(), true);
 
   await page.evaluate(() => window.setBackground({ source: 'glass' }));
   assert.equal((await background()).nativeGlass, true);
   assert.equal(await picture.isVisible(), false);
-  await page.locator('#native-usage').click();
+  await openSettings('外观与布局');
   assert.match(await page.locator('.ringside-hint').innerText(), /实时透出/);
 
   await nativeBackdrop.evaluate(node => { node.style.opacity = '1'; });
@@ -475,6 +538,7 @@ test('the macOS shell and opaque window layers stay behind custom backgrounds', 
   await page.evaluate(() => window.setBackground({ source: 'default' }));
   assert.equal((await background()).applied, false);
   assert.equal(await backing.evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(34, 34, 34)');
+  assert.equal(await backingFill(), 'rgb(23, 23, 23)');
   assert.match(await shell.evaluate(node => getComputedStyle(node).backgroundImage), /^linear-gradient/);
   assert.equal(await nativeBackdrop.evaluate(node => getComputedStyle(node).zIndex), '-1');
 });
@@ -592,12 +656,74 @@ test('browser panels and embedded webviews keep the native solid surface instead
   assert.equal(await page.evaluate(() => document.querySelectorAll('[data-ringside-browser-region]').length), 0);
 });
 
+test('appearance follows the host theme and rolls back a rejected theme change', async () => {
+  await openSettings('外观与布局');
+  const panel = page.locator('#codex-ringside-panel');
+  const mode = name => panel.getByRole('radio', { name, exact: true });
+  assert.equal(await mode('跟随系统').getAttribute('aria-checked'), 'true');
+  await mode('深色').click();
+  assert.equal(await panel.evaluate(node => getComputedStyle(node).colorScheme), 'dark');
+  await page.evaluate(() => { window.failThemeWrite = true; });
+  await mode('浅色').click();
+  await panel.getByText('无法切换外观模式').waitFor({ timeout: 2000 });
+  assert.equal(await mode('深色').getAttribute('aria-checked'), 'true');
+  assert.equal(await mode('浅色').getAttribute('aria-checked'), 'false');
+  assert.equal(await panel.evaluate(node => getComputedStyle(node).colorScheme), 'dark');
+});
+
+test('appearance fits with an image enabled and Escape backs out of crop, editor and settings in order', async () => {
+  await page.setViewportSize({ width: 900, height: 760 });
+  await page.evaluate(() => window.setBackground({ source: 'image', image: 'fixture.png' }));
+  await openSettings('外观与布局');
+  const panel = page.locator('#codex-ringside-panel');
+  const edit = panel.getByRole('button', { name: '编辑图片' });
+  const crop = panel.getByRole('button', { name: '裁剪', exact: true });
+  await panel.getByRole('radio', { name: '跟随系统' }).waitFor({ timeout: 2000 });
+  assert.ok(await panel.getByRole('tabpanel').evaluate(node => node.scrollHeight <= node.clientHeight + 1));
+  assert.equal(await panel.getByRole('switch', { name: '显示生成速率' }).isVisible(), true);
+  assert.equal(await panel.getByRole('radio', { name: '项目常显' }).isVisible(), true);
+  assert.equal(await panel.getByRole('slider', { name: '高概率提醒阈值' }).isVisible(), true);
+  assert.equal(await crop.isVisible(), false);
+  await edit.press('Enter');
+  await crop.press('Enter');
+  assert.equal(await panel.getByRole('button', { name: '匹配窗口' }).isVisible(), true);
+  assert.ok(await panel.locator('.ringside-frame').evaluate(frame => {
+    const bounds = frame.getBoundingClientRect();
+    return [...frame.querySelectorAll('.ringside-crop-handle')].every(handle => {
+      const rect = handle.getBoundingClientRect();
+      return rect.top >= bounds.top && rect.bottom <= bounds.bottom && rect.left >= bounds.left && rect.right <= bounds.right;
+    });
+  }));
+  await page.keyboard.press('Escape');
+  assert.ok(await crop.evaluate(node => node === document.activeElement));
+  await page.keyboard.press('Escape');
+  assert.equal(await edit.evaluate(node => node === document.activeElement), true);
+  assert.equal(await crop.isVisible(), false);
+  await page.keyboard.press('Escape');
+  assert.equal(await panel.isVisible(), false);
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'native-usage');
+});
+
+test('the reset radar threshold moves in five-point steps and survives disabling reminders', async () => {
+  await openSettings('外观与布局');
+  const panel = page.locator('#codex-ringside-panel');
+  const toggle = panel.getByRole('switch', { name: '全站重置预测提醒' });
+  const threshold = panel.getByRole('slider', { name: '高概率提醒阈值' });
+  assert.equal(await threshold.inputValue(), '40');
+  await threshold.press('ArrowRight');
+  assert.equal(await threshold.inputValue(), '45');
+  await toggle.click();
+  assert.equal(await threshold.isVisible(), false);
+  await toggle.click();
+  assert.equal(await threshold.inputValue(), '45');
+});
+
 test('the background panel can replace a missing saved image and switch images without electronBridge', async () => {
   await page.evaluate(() => { delete window.electronBridge; });
   await page.evaluate(config => window.__codexRingsideBackground.apply({
     key: 'missing', config, image: null, screens: [], error: '无法读取图片'
   }), normalizeBackground({ source: 'image', image: '/missing.png' }));
-  await page.locator('#native-usage').click();
+  await openSettings('外观与布局');
   const panel = page.locator('#codex-ringside-panel');
   assert.equal(await panel.getByText('无法读取图片').isVisible(), true);
   const [chooser] = await Promise.all([
@@ -606,12 +732,14 @@ test('the background panel can replace a missing saved image and switch images w
   ]);
   await chooser.setFiles(path.join(__dirname, '../src/presets/wallpaper.png'));
   await page.waitForFunction(() => window.__codexRingsideBackground.status().applied);
+  await panel.getByRole('button', { name: '编辑图片' }).click();
   assert.equal(await panel.getByRole('button', { name: '更换图片' }).isVisible(), true);
+  await panel.getByRole('button', { name: '返回外观与布局' }).click();
 
   await page.keyboard.press('Escape');
   assert.equal(await panel.isVisible(), false);
   await page.evaluate(() => window.__codexRingsideBackground.notify('无法读取图片：bad.png'));
-  await page.locator('#native-usage').click();
+  await openSettings('外观与布局');
   assert.equal(await panel.getByText('无法读取图片：bad.png').isVisible(), true);
 });
 
@@ -771,7 +899,7 @@ test('project pins, display modes and layout survive refresh and reset when the 
   await tabs().getByRole('menuitem', { name: '取消固定' }).click();
   assert.deepEqual(await page.evaluate(() => window.visits), []);
   assert.equal(await tabs().isVisible(), false);
-  await page.locator('#native-usage').click();
+  await openSettings('外观与布局');
   await panel.getByRole('radio', { name: '项目常显' }).click();
   assert.equal(await tabs().isVisible(), true);
   await panel.getByRole('radio', { name: '关闭标签栏' }).click();
@@ -1089,8 +1217,7 @@ test('automatic effort is opt-in, stays in the draft and respects subsequent man
   await editor.fill('请修改这个错别字');
   await page.waitForTimeout(250);
   assert.deepEqual(await effortCalls(), []);
-  await page.locator('#native-usage').click();
-  await page.getByRole('tab', { name: '自动选择' }).click();
+  await openSettings('自动选择');
   const toggle = page.getByRole('switch', { name: '自动选择思考强度' });
   assert.equal(await toggle.getAttribute('aria-checked'), 'false');
   await toggle.click();
@@ -1234,8 +1361,8 @@ const replyEffort = effort => page.evaluate(effort => {
   window.__ringsideAutoEffort.receive({ id: window.judgments[0].id, effort });
 }, effort);
 
-test('settings pages keep keyboard focus, remembered choice and direct appearance access separate', async () => {
-  await page.locator('#native-usage').click();
+test('settings actions open the requested tab and keyboard navigation returns to the usage panel', async () => {
+  await openSettings('外观与布局');
   const panel = page.getByRole('dialog', { name: 'Ringside 设置' });
   const appearance = panel.getByRole('tab', { name: '外观与布局' });
   const tasks = panel.getByRole('tab', { name: '自动选择' });
@@ -1255,14 +1382,18 @@ test('settings pages keep keyboard focus, remembered choice and direct appearanc
   assert.equal(await page.evaluate(() => document.activeElement.id), 'native-usage');
   assert.equal(await page.locator('#codex-ringside-tooltip').isVisible(), false);
   await page.keyboard.press('Enter');
-  assert.equal(await selected(), '自动选择');
-  await page.keyboard.press('Escape');
-  await hover();
-  await page.getByRole('button', { name: '背景设置' }).click();
+  const tip = page.locator('#codex-ringside-tooltip');
+  assert.equal(await tip.isVisible(), true);
+  await tip.getByRole('button', { name: '外观与布局' }).press('Enter');
   assert.equal(await selected(), '外观与布局');
-  await page.keyboard.press('Escape');
-  await page.locator('#native-usage').click();
+  await panel.getByRole('button', { name: '返回用量面板' }).press('Enter');
+  assert.equal(await panel.isVisible(), false);
+  assert.equal(await tip.isVisible(), true);
+  await tip.getByRole('button', { name: '自动选择' }).click();
   assert.equal(await selected(), '自动选择');
+  await page.keyboard.press('Escape');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'native-usage');
+  assert.equal(await tip.isVisible(), false);
 });
 
 test('effort scale supports clicking, dragging either endpoint and crossing without saving transient settings', async () => {
@@ -1272,7 +1403,7 @@ test('effort scale supports clicking, dragging either endpoint and crossing with
     window.packets = [];
     window.__codexRingsideSend = text => { window.packets.push(JSON.parse(text)); return send(text); };
   });
-  await page.locator('#native-usage').click();
+  await openSettings('自动选择');
   const scale = page.locator('.ringside-scale');
   const active = () => scale.locator('[data-in-range]').allTextContents();
   const step = name => scale.getByText(name, { exact: true });
@@ -1309,9 +1440,18 @@ test('settings header stays visible on small screens with long models, in both c
   await page.evaluate(models => window.__codexRingsideBackground.setEffortModels(
     Object.values(models).map(id => ({ id, label: id.repeat(8) }))
   ), models);
-  await page.locator('#native-usage').click();
+  await openSettings('自动选择');
   const panel = page.locator('#codex-ringside-panel');
   const header = panel.locator('.ringside-toolbar');
+  const fits = () => panel.evaluate(n => {
+    const bounds = n.getBoundingClientRect();
+    return bounds.left >= 0 && bounds.right <= innerWidth && bounds.top >= 0 && bounds.bottom <= innerHeight &&
+      [...n.querySelectorAll('.ringside-page')].every(e => e.scrollWidth === e.clientWidth) &&
+      [...n.querySelectorAll('button,select,input,.ringside-frame')].filter(e => e.checkVisibility()).every(e => {
+        const r = e.getBoundingClientRect();
+        return r.left >= bounds.left && r.right <= bounds.right;
+      });
+  });
   for (const dark of [false, true]) {
     await page.evaluate(dark => document.documentElement.classList.toggle('dark', dark), dark);
     assert.equal(await panel.evaluate(n => getComputedStyle(n).colorScheme), dark ? 'dark' : 'light');
@@ -1321,19 +1461,16 @@ test('settings header stays visible on small screens with long models, in both c
     assert.deepEqual(await header.boundingBox(), top);
     assert.equal(await body.evaluate(n => n.scrollHeight > n.clientHeight && n.scrollTop > 0 &&
       n.scrollWidth === n.clientWidth), true);
-    assert.equal(await panel.evaluate(n => {
-      const bounds = n.getBoundingClientRect();
-      return bounds.left >= 0 && bounds.right <= innerWidth && bounds.top >= 0 && bounds.bottom <= innerHeight &&
-        [...n.querySelectorAll('button,select,input')].filter(e => e.checkVisibility()).every(e => {
-          const r = e.getBoundingClientRect();
-          return r.left >= bounds.left && r.right <= bounds.right;
-        });
-    }), true);
+    assert.ok(await fits());
     await panel.getByRole('tab', { name: '外观与布局' }).click();
     await page.evaluate(() => window.setBackground({ source: 'image', image: 'fixture.png' }));
+    assert.ok(await fits());
+    await panel.getByRole('button', { name: '编辑图片' }).click();
+    assert.ok(await fits());
     await panel.getByRole('button', { name: '裁剪', exact: true }).click();
-    assert.equal(await body.evaluate(n => n.scrollWidth === n.clientWidth), true);
+    assert.ok(await fits());
     await panel.getByRole('button', { name: '取消', exact: true }).click();
+    await panel.getByRole('button', { name: '返回外观与布局' }).click();
     await panel.getByRole('tab', { name: '自动选择' }).click();
   }
 });
@@ -1341,7 +1478,7 @@ test('settings header stays visible on small screens with long models, in both c
 test('the judge picker separates local rules from models and Escape dismisses only the menu', async () => {
   await mountJudge({ effortJudge: '' });
   await page.setViewportSize({ width: 320, height: 430 });
-  await page.locator('#native-usage').click();
+  await openSettings('自动选择');
   const panel = page.getByRole('dialog', { name: 'Ringside 设置' });
   const judge = panel.getByRole('combobox', { name: '判断模型' });
   await judge.click();
@@ -1381,7 +1518,7 @@ test('upgrading the settings panel rebinds the task bar and classifier in the op
 
 test('effort bounds, judge choices and the disclosure appear together and retain a valid interval', async () => {
   const editor = await mountJudge({ effortJudge: '' });
-  await page.locator('#native-usage').click();
+  await openSettings('自动选择');
   const field = name => page.getByRole('combobox', { name });
   const min = field('最低强度'), max = field('最高强度'), judge = field('判断模型');
   assert.equal(await min.inputValue(), 'low');
@@ -1735,7 +1872,7 @@ test('the two optional switches retain model choices and independent speed permi
   const toggle = name => panel.getByRole('switch', { name, exact: true });
   const choose = name => panel.getByRole('combobox', { name, exact: true });
   const check = name => panel.getByRole('checkbox', { name, exact: true });
-  await page.locator('#native-usage').click();
+  await openSettings('自动选择');
   const cross = toggle('跨模型自动选择'), speed = toggle('自动选择速度');
   assert.equal(await cross.getAttribute('aria-checked'), 'false');
   assert.equal(await speed.getAttribute('aria-checked'), 'false');
@@ -1769,7 +1906,7 @@ test('execution model bounds are independent from the recommended judge and pres
   const panel = page.locator('#codex-ringside-panel');
   const choice = name => panel.getByRole('combobox', { name, exact: true });
   const min = choice('最低模型'), max = choice('最高模型'), judge = choice('判断模型');
-  await page.locator('#native-usage').click();
+  await openSettings('自动选择');
   assert.deepEqual(await min.locator('option').evaluateAll(nodes => nodes.map(n => n.value)),
     ['', models.simpleModel, models.regularModel, models.complexModel]);
   assert.equal(await max.inputValue(), '');
@@ -1790,7 +1927,7 @@ test('execution model bounds are independent from the recommended judge and pres
   assert.equal(await page.evaluate(() => window.judgments[0].model), models.simpleModel);
   await replyEffort('high');
   await awaitChoice(models.regularModel, 'high', 'ultrafast');
-  await page.locator('#native-usage').click();
+  await openSettings('自动选择');
   await max.selectOption(models.simpleModel);
   assert.equal(await min.inputValue(), models.simpleModel);
   await max.selectOption('');
@@ -1805,7 +1942,7 @@ test('execution model bounds are independent from the recommended judge and pres
 
 test('an execution-only model remains available as a bound but cannot receive a draft for judgment', async () => {
   await mountExecution({ effortJudge: models.simpleModel });
-  await page.locator('#native-usage').click();
+  await openSettings('自动选择');
   const field = name => page.getByRole('combobox', { name, exact: true });
   await page.evaluate(models => window.__codexRingsideBackground.setEffortModels([
     { id: models.simpleModel, label: 'GPT-6 Luna', canJudge: false },
@@ -2169,7 +2306,7 @@ test('pinning both model slots keeps a third current model accessible and never 
   await mountDraft(false, { ...models, simpleModel: astraPair[1] });
   await enablePremiumEfforts();
   await layoutQuickPicker();
-  await page.locator('#native-usage').click();
+  await openSettings('外观与布局');
   const left = page.getByRole('combobox', { name: '左侧常显模型' });
   const right = page.getByRole('combobox', { name: '右侧常显模型' });
   assert.equal(await left.inputValue(), '');
@@ -2222,7 +2359,7 @@ test('pinned models follow native availability, restore in place and collapse in
   }, ids);
   await hide([astraPair[1]]);
   assert.deepEqual(await shortcutModels(), [astraPair[0], models.regularModel]);
-  await page.locator('#native-usage').click();
+  await openSettings('外观与布局');
   const right = page.getByRole('combobox', { name: '右侧常显模型' });
   assert.equal(await right.inputValue(), astraPair[1]);
   assert.equal(await right.locator('option:checked:disabled').count(), 1);
@@ -2302,7 +2439,7 @@ test('appearance settings restore the full native model button while keeping one
   const width = () => native.evaluate(node => node.offsetWidth);
   const compact = page.getByRole('switch', { name: '精简原生模型按钮' });
   const shortcuts = page.getByRole('switch', { name: '模型与强度快捷栏' });
-  await page.locator('#native-usage').click();
+  await openSettings('外观与布局');
   assert.equal(await compact.getAttribute('aria-checked'), 'true');
   assert.equal(await width(), 28);
   await compact.click();
@@ -2325,7 +2462,7 @@ test('appearance settings restore the full native model button while keeping one
   await speedShortcut('Fast').click();
   await awaitChoice(models.regularModel, 'medium', 'priority');
   assert.equal(await width(), 132);
-  await page.locator('#native-usage').click();
+  await openSettings('外观与布局');
   await compact.click();
   assert.equal(await width(), 28);
   assert.deepEqual(await page.evaluate(() => window.packets), [
@@ -2526,7 +2663,7 @@ test('quick picker fits between native controls, supports keys, reinjection, opt
   await moreModels().press('ArrowUp');
   await page.keyboard.press('Escape');
   assert.equal(await grid().isVisible(), false);
-  await page.locator('#native-usage').click();
+  await openSettings('外观与布局');
   const toggle = page.getByRole('switch', { name: '模型与强度快捷栏' });
   await toggle.click();
   assert.equal(await page.locator(quick).count(), 0);
@@ -2748,7 +2885,7 @@ test('layout settings reorder real buttons, persist on reinjection and never cha
   const modelBox = await moreModels().boundingBox();
   const levelBox = await quickBar().locator('.steps .level').first().boundingBox();
   assert.ok(levelBox.x < modelBox.x);
-  await page.locator('#native-usage').click();
+  await openSettings('外观与布局');
   const layouts = page.getByRole('radiogroup', { name: '快捷栏布局' });
   const pick = label => layouts.getByRole('radio', { name: label });
   assert.equal(await pick('强度优先').getAttribute('aria-checked'), 'true');
@@ -2763,7 +2900,7 @@ test('layout settings reorder real buttons, persist on reinjection and never cha
   await page.evaluate(buildBootstrapScript());
   await quickBar().locator('.effort-toggle').waitFor();
   assert.equal(await quickBar().locator('.model:visible').count(), 1);
-  await page.locator('#native-usage').click();
+  await openSettings('外观与布局');
   await pick('强度优先').click();
   assert.deepEqual(await page.evaluate(() => window.packets), ['model','scale','minimal','effort'].map(quickPickerLayout => ({ quickPickerLayout })));
   assert.deepEqual(await effortCalls(), []);
@@ -2922,6 +3059,10 @@ test('reset forecast shows summary strip, switches to localized Chinese radar ta
   assert.equal(links.length, 3);
   assert.ok(links.every(link => link.href.startsWith('https://') && link.target === '_blank' && link.rel.includes('noopener')));
 
+  await page.getByRole('button', { name: '外观与布局', exact: true }).click();
+  await page.getByRole('button', { name: '返回用量面板' }).click();
+  assert.equal(await radar.isVisible(), true);
+
   // Closing the tooltip resets back to the quota tab.
   await page.keyboard.press('Escape');
   await hover();
@@ -3017,12 +3158,14 @@ test('reset forecast badge reacts to scheduled, hint, high and landed states, ma
   assert.equal(await dot.isVisible(), false);
 
   // Turning off the switch in Appearance hides dot, tabs and strip.
-  await page.locator('#native-usage').click();
+  await hover();
+  await page.locator('#ringside-tip-tab-radar').click();
+  await page.getByRole('button', { name: '外观与布局', exact: true }).click();
   const toggle = page.locator('#codex-ringside-panel').getByRole('switch', { name: '全站重置预测提醒' });
   await toggle.click();
   assert.equal(await toggle.getAttribute('aria-checked'), 'false');
-  await page.keyboard.press('Escape');
-  await hover();
+  await page.getByRole('button', { name: '返回用量面板' }).click();
+  assert.equal(await page.locator('#ringside-tip-panel-quota').isVisible(), true);
   assert.equal(await page.locator('#codex-ringside-tooltip .ringside-view-tabs').isVisible(), false);
   assert.equal(await page.locator('#codex-ringside-tooltip .ringside-forecast-strip').isVisible(), false);
 });
@@ -3191,6 +3334,27 @@ test('a draft keeps the same label width and eight metric rows without invented 
   assert.match(await tip.textContent(), /首 Token 延迟—/);
 });
 
+test('the scale layout paints the throughput text even though its tick buttons use a zero font size', async () => {
+  await mountDraft(false, models);
+  await layoutQuickPicker(true);
+  await page.evaluate(() => window.setBackground({ quickPickerLayout: 'scale', throughput: true }));
+  const chip = quickBar().locator('#ringside-throughput');
+  for (const speed of [null, '42.0', '123.4', '8.5']) {
+    const result = await chip.evaluate((node, speed) => {
+      const meter = window.__ringsideMeter;
+      meter.render(meter.target(), speed && { speed, live: true, n: 120 });
+      // The chip's background can remain visible even when the text has zero width.
+      const range = document.createRange();
+      range.selectNodeContents(node.firstChild);
+      const text = range.getBoundingClientRect();
+      const box = node.getBoundingClientRect();
+      return { label: node.firstChild.data, width: text.width, fits: text.left >= box.left && text.right <= box.right };
+    }, speed);
+    assert.equal(result.label, (speed ?? '—') + ' tok/s');
+    assert.ok(result.width > 0 && result.fits, JSON.stringify(result));
+  }
+});
+
 test('Escape keeps the throughput panel closed until pointer re-entry', async () => {
   await mountDraft(false, models);
   await layoutQuickPicker(true);
@@ -3246,7 +3410,42 @@ test('throughput shares the toolbar row across continuous fractional resizes', a
   assert.ok(result.visible > 20 && result.hidden > 0, JSON.stringify(result));
 });
 
-test('throughput yields before any shortcut is compressed or hidden', async () => {
+test('throughput fits beside six effort levels, both speeds and both Astra versions at 120% zoom', async () => {
+  await mountDraft(false, { ...models, regularModel: astraPair[1] });
+  await enablePremiumEfforts();
+  await layoutQuickPicker(true);
+  await page.evaluate(async model => {
+    const { root, button, select } = window.nativeDraft;
+    select('xhigh', true, model);
+    // A 736px composer with the permission control, context meter, mic and send.
+    root.style.zoom = '1.2';
+    root.style.left = '0';
+    root.querySelector('#permissions').style.width = '104px';
+    button.parentElement.style.right = '80px';
+    button.style.margin = '0';
+    await window.setBackground({ throughput: true });
+    window.__ringsideQuickPicker.place();
+    const meter = window.__ringsideMeter;
+    meter.render(meter.target(), { n: 120, speed: '123.4', live: true });
+  }, astraPair[0]);
+  const bar = quickBar();
+  const chip = bar.locator('#ringside-throughput');
+  assert.ok(await chip.isVisible());
+  assert.equal(await chip.innerText(), '123.4 tok/s');
+  assert.equal(await bar.locator('.level:visible').count(), 6);
+  assert.equal(await bar.locator('.speed:visible').count(), 2);
+  assert.equal(await bar.locator('.model svg:visible').count(), 2);
+  assert.deepEqual(await bar.locator('.version:visible').allTextContents(), ['6.3', '6.2']);
+  assert.ok(await bar.locator('.name').evaluateAll(nodes => nodes.every(n => n.scrollWidth <= n.clientWidth)));
+  const left = await page.locator('#permissions').boundingBox();
+  const right = await page.locator('[data-codex-composer-root] [role=img]').boundingBox();
+  const box = await bar.boundingBox();
+  assert.ok(box.x >= left.x + left.width && box.x + box.width <= right.x);
+  await chip.hover();
+  await chip.getByText('生成速度', { exact: true }).waitFor();
+});
+
+test('throughput tightens spacing before yielding and never costs a shortcut', async () => {
   await mountDraft(false, models);
   await layoutQuickPicker(true);
   const compare = await page.evaluate(async () => {
@@ -3262,16 +3461,20 @@ test('throughput yields before any shortcut is compressed or hidden', async () =
           const rect = button.getBoundingClientRect();
           return [rect.left, rect.width];
         });
-        return { buttons, size: bar.className, visible: !!meterSlot.offsetWidth };
+        return { buttons, visible: !!meterSlot.offsetWidth };
       });
     }
     return [await sample(false), await sample(true)];
   });
   const [off, on] = compare;
   assert.ok(on[0].visible && on.at(-1).visible);
-  assert.ok(on.some(row => !row.visible && row.size === 'bar'));
-  assert.deepEqual(on.map(row => ({ ...row, visible: false })), off);
-  assert.ok(on.every(row => !row.visible || row.size === 'bar'));
+  assert.deepEqual(on[0].buttons, off[0].buttons);
+  assert.ok(on.some((row, i) => row.visible && row.buttons.some(([, width], j) => width < off[i].buttons[j][1])));
+  assert.ok(on.some(row => !row.visible));
+  for (const [i, row] of on.entries()) {
+    if (!row.visible) assert.deepEqual(row, off[i]);
+    else assert.deepEqual(row.buttons.map(([, w]) => w > 0), off[i].buttons.map(([, w]) => w > 0));
+  }
 });
 
 test('continuous requests retain recent speed across remounts but reset turn details', async () => {

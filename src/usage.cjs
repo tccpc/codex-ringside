@@ -121,7 +121,7 @@ function summarizeUsage({ sessions, partial }, names, accountId, ranges, now) {
   return { periods, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, partial, unscoped: !accountId };
 }
 
-// The first hover starts a scan. Windows sharing a quota snapshot share one
+// Opening the usage panel starts a scan. Windows sharing a quota snapshot share one
 // promise. Later scans reuse parsed records, never raw lines or message text.
 function createUsageReader(home) {
   const log = new UsageLog(home);

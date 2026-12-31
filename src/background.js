@@ -1,6 +1,6 @@
 // Runs inside the Codex renderer. Must stay self-contained: cdp.cjs injects this file as text.
 function installCodexRingsideBackground() {
-  const VERSION = 29;
+  const VERSION = 32;
   const KEY = '__codexRingsideBackground';
   const ATTRIBUTE = 'data-ringside-background';
   const PAGE_LAYER = 'data-ringside-page-layer';
@@ -79,46 +79,61 @@ function installCodexRingsideBackground() {
 
   const paths = {
     rings: 'M20.7 7a10 10 0 1 1-5.1-4.3 M17 10a5.4 5.4 0 1 1-6.4-3.2 M12 12l8-9',
+    back: 'M10 5l-7 7 7 7M3 12h18',
     close: 'M6 6l12 12M18 6 6 18',
     effort: 'M3 17a10 10 0 1 1 18 0M12 14l4.4-5.2M6.4 11.1l1 .5M10 7.8l.35 1M13.5 14a1.5 1.5 0 1 1-3 0 1.5 1.5 0 1 1 3 0Z',
     models: 'm2 7.5 10-5 10 5-10 5zM2 12l10 5 10-5M2 16.5l10 5 10-5',
-    more: 'M4 12a1 1 0 1 0 2 0 1 1 0 1 0-2 0m7 0a1 1 0 1 0 2 0 1 1 0 1 0-2 0m7 0a1 1 0 1 0 2 0 1 1 0 1 0-2 0',
     speed: 'M14 2 4 14h7l-1 8L20 10h-7z',
     theme: 'M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18Zm0 0v18M15 7v10M18 10v4',
     image: 'M5 3h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2V5q0-2 2-2ZM3 17l5-5 4 4 5-6 4 5M10 8a1.5 1.5 0 1 1-3 0 1.5 1.5 0 1 1 3 0Z',
+    edit: 'm15 5 4 4M4 20l4.5-1L21 6.5a1.6 1.6 0 0 0 0-2.2L19.7 3a1.6 1.6 0 0 0-2.2 0L5 15.5Z',
     tabs: 'M4 4h16q2 0 2 2v12q0 2-2 2H4q-2 0-2-2V6q0-2 2-2ZM2 14h20M9 14v6M15 14v6',
     radar: 'M12 12m-2 0a2 2 0 1 0 4 0a2 2 0 1 0-4 0M16.2 7.8a6 6 0 0 1 0 8.4M7.8 16.2a6 6 0 0 1 0-8.4M19.1 4.9a10 10 0 0 1 0 14.2M4.9 19.1a10 10 0 0 1 0-14.2',
     down: 'm6 9 6 6 6-6',
     fast: 'm9 5 7 7-7 7',
     ultrafast: 'm4 5 7 7-7 7m9-14 7 7-7 7'
   };
-  function symbol(name) {
+  function lineIcon(d, viewBox) {
     const ns = 'http://www.w3.org/2000/svg';
     const icon = document.createElementNS(ns, 'svg');
-    icon.setAttribute('viewBox', '0 0 24 24');
+    icon.setAttribute('viewBox', viewBox);
     icon.setAttribute('aria-hidden', 'true');
     const path = document.createElementNS(ns, 'path');
-    path.setAttribute('d', paths[name]);
+    path.setAttribute('d', d);
     icon.append(path);
     return icon;
   }
+  const symbol = name => lineIcon(paths[name], '0 0 24 24');
 
-  function sectionTitle(text, icon) {
+  function optionRow(text, icon, control) {
+    const row = element('ringside-option-row');
     const title = element('ringside-panel-title', text);
     title.prepend(symbol(icon));
-    return title;
+    row.append(title, control);
+    return row;
   }
 
   const toolbar = element('ringside-toolbar');
   const brand = element('ringside-brand', 'Ringside');
   brand.prepend(symbol('rings'));
+  let returnToUsage = null;
+  let editingImage = false;
+  let overviewScroll = 0;
+  const back = button('ringside-back', '返回', () => {
+    if (editingImage) return showImageEditor(false);
+    const resume = returnToUsage;
+    closePanel();
+    resume?.();
+  });
+  back.prepend(symbol('back'));
+  const editorTitle = element('ringside-editor-title', '编辑图片');
   const close = button('ringside-close', null, () => closePanel({ returnFocus: true }));
   close.setAttribute('aria-label', '关闭设置');
   close.append(symbol('close'));
   const tabs = element('ringside-segments');
   tabs.setAttribute('role', 'tablist');
   tabs.setAttribute('aria-label', '设置分类');
-  toolbar.append(brand, tabs, close);
+  toolbar.append(brand, back, tabs, editorTitle, close);
   const panelNotice = element('ringside-effort-hint ringside-status');
   panelNotice.setAttribute('role', 'status');
   panel.append(toolbar, panelNotice);
@@ -177,7 +192,7 @@ function installCodexRingsideBackground() {
     return { group, buttons };
   }
 
-  function field(label, name, min, max, unit) {
+  function field(label, name, min, max, unit, caption = label) {
     const wrapper = element('ringside-field', null, 'label');
     const input = element('', null, 'input');
     input.type = 'range';
@@ -186,16 +201,26 @@ function installCodexRingsideBackground() {
     input.setAttribute('aria-label', label);
     const output = element('ringside-field-value', null, 'span');
     input.addEventListener('input', () => adjust({ [name]: Number(input.value) }));
-    wrapper.append(element('ringside-field-label', label, 'span'), input, output);
-    return { wrapper, input, output, name, unit };
+    wrapper.append(element('ringside-field-label', caption, 'span'), input, output);
+    function update(value) {
+      input.value = String(value);
+      input.style.setProperty('--filled', `${100 * (input.valueAsNumber - min) / (max - min)}%`);
+      output.textContent = input.value + unit;
+    }
+    return { wrapper, input, name, update };
   }
 
   const themes = segmented('外观模式', THEMES, chooseTheme);
-  const themeControls = element('ringside-group');
+  const themeControls = optionRow('外观模式', 'theme', themes.group);
   themeControls.hidden = true;
-  themeControls.append(sectionTitle('外观模式', 'theme'), themes.group);
   const sources = segmented('背景来源', SOURCES, chooseSource);
   const layouts = segmented('图片布局', LAYOUTS, layout => adjust({ layout, zoom: 100 }));
+  const editImage = button('ringside-image-preview', null, () => showImageEditor(true));
+  const imageSummary = element('', null, 'span');
+  imageSummary.setAttribute('aria-hidden', 'true');
+  const editLabel = element('ringside-edit-label', '编辑图片', 'span');
+  editLabel.prepend(symbol('edit'));
+  editImage.append(imageSummary, editLabel);
 
   const frame = element('ringside-frame');
   const framePicture = element('ringside-frame-image');
@@ -233,18 +258,21 @@ function installCodexRingsideBackground() {
   const toneFields = [field('亮度', 'brightness', 0, 200, '%'), field('对比度', 'contrast', 0, 200, '%'), field('饱和度', 'saturation', 0, 200, '%')];
   const tone = element('ringside-tone', null, 'details');
   tone.append(element('ringside-tone-title', '调色', 'summary'), ...toneFields.map(item => item.wrapper));
+  tone.addEventListener('toggle', () => {
+    positionPanel();
+    if (tone.open) tone.scrollIntoView({ block: 'nearest' });
+  });
 
   const fields = [zoomField, xField, yField, transparencyField, blurField, ...toneFields];
   const imageControls = element('ringside-group');
-  imageControls.append(frame, editActions, cropActions, layouts.group, zoomField.wrapper, xField.wrapper, yField.wrapper, tone);
+  imageControls.append(frame, editActions, cropActions, layouts.group, zoomField.wrapper, xField.wrapper, yField.wrapper);
   const effectControls = element('ringside-group');
   effectControls.append(transparencyField.wrapper, blurField.wrapper);
 
   const taskModes = segmented('底部任务栏的项目分组', [
     ['active', '仅有任务时'], ['always', '项目常显'], ['off', '关闭标签栏']
   ], mode => setTaskTabs({ ...config.taskTabs, mode }));
-  const taskSettings = element('ringside-group');
-  taskSettings.append(sectionTitle('底部任务栏 · 项目分组', 'tabs'), taskModes.group);
+  const taskSettings = optionRow('底部任务栏', 'tabs', taskModes.group);
 
   const forecastSection = element('ringside-section');
   const forecastSwitch = settingSwitch('全站重置预测提醒', 'radar', () => {
@@ -252,11 +280,12 @@ function installCodexRingsideBackground() {
     flush();
   });
   const forecastOptions = element('ringside-group');
-  const forecastThresholdField = field('高概率提醒阈值', 'resetForecastThreshold', 20, 80, '%');
+  const forecastThresholdField = field('高概率提醒阈值', 'resetForecastThreshold', 20, 80, '%', '提醒阈值');
   forecastThresholdField.input.step = '5';
-  const forecastHint = element('ringside-effort-hint',
-    '默认开启。每 5 分钟匿名读取公开的 Codex Forecast 与 Codex Resets 只读接口，不发送账号或本机数据。检测到官方预告、前兆暗示、高概率或刚重置时，侧栏圆环会显示状态角标。');
+  const forecastHint = element('ringside-sr',
+    '每 5 分钟读取公开预测，不发送账号或本机数据。有官方预告、重置迹象、概率达标或已重置时，侧栏圆环显示角标。');
   forecastHint.id = 'ringside-forecast-hint';
+  forecastSwitch.title = forecastHint.textContent;
   forecastSwitch.setAttribute('aria-describedby', forecastHint.id);
   forecastThresholdField.input.setAttribute('aria-describedby', forecastHint.id);
   forecastOptions.append(forecastThresholdField.wrapper, forecastHint);
@@ -290,13 +319,13 @@ function installCodexRingsideBackground() {
 
   function settingSwitch(label, icon, onClick) {
     const node = button('ringside-switch', label, onClick);
-    node.prepend(symbol(icon));
+    if (icon) node.prepend(symbol(icon));
     node.append(element('ringside-knob', null, 'span'));
     node.setAttribute('role', 'switch');
     return node;
   }
 
-  const quickSettings = element('ringside-section');
+  const quickSettings = element('ringside-preferences ringside-shortcuts');
   const quickSwitch = settingSwitch('模型与强度快捷栏', 'models', () => {
     adjust({ quickPicker: config.quickPicker === false });
     flush();
@@ -312,11 +341,20 @@ function installCodexRingsideBackground() {
     effort: '左侧点选强度，右侧切换模型。悬停在模型名上可同时选择两项。',
     scale: '悬停预览强度，点击刻度或拖动后松开即可选定。',
     minimal: '只显示当前强度和模型。悬停或点击可展开选项。',
-    model: '沿用原来的顺序，从左到右依次是模型、思考强度和速度。'
+    model: '从左到右依次显示模型、思考强度和速度。'
   };
-  const layoutHint = element('ringside-effort-hint');
-  layoutHint.id = 'ringside-quick-layout-hint';
-  quickLayouts.group.setAttribute('aria-describedby', layoutHint.id);
+  // The blocks show the order of the effort controls and the model name.
+  const diagrams = {
+    effort: 'M3 7h2m5 0h2m5 0h2m5 0h2m9 0h15',
+    scale: 'M3 9V7m6 2V5m6 4V3m6 6V5m6 4V7m8 0h15',
+    minimal: 'M13 7h6m9 0h12',
+    model: 'M3 7h15m9 0h2m5 0h2m5 0h2m5 0h2'
+  };
+  quickLayouts.group.classList.add('ringside-layouts');
+  for (const [layout, node] of quickLayouts.buttons) {
+    node.title = layoutHelp[layout];
+    node.prepend(lineIcon(diagrams[layout], '0 0 53 14'));
+  }
   const quickModels = element('ringside-group');
   const quickModelPair = element('ringside-pair');
   const quickModelHint = element('ringside-effort-hint');
@@ -330,24 +368,26 @@ function installCodexRingsideBackground() {
       pair[index] = id;
       return { quickPickerModels: pair };
     }, [['', '自动']]);
+    select.title = '选择模型固定到快捷栏，「自动」优先显示本窗口的常用模型。';
     select.setAttribute('aria-describedby', quickModelHint.id);
     quickModelPair.append(wrapper);
     return select;
   });
   quickModels.append(quickModelPair, quickModelHint);
-  const compactSwitch = settingSwitch('精简原生模型按钮', 'more', () => {
+  const compactSwitch = settingSwitch('精简原生模型按钮', null, () => {
     adjust({ compactModelButton: config.compactModelButton === false });
     flush();
   });
-  const compactHint = element('ringside-effort-hint', '开启后原生按钮只显示「…」。关闭后恢复模型名、强度和加速图标。');
-  compactHint.id = 'ringside-compact-model-hint';
-  compactSwitch.setAttribute('aria-describedby', compactHint.id);
+  compactSwitch.title = '开启后原生按钮只显示「…」，关闭后恢复模型名、强度和加速图标。';
   const showThroughput = () => config.quickPicker !== false && config.throughput === true;
-  const throughputSwitch = settingSwitch('显示生成速率', 'models', () => {
+  const throughputSwitch = settingSwitch('显示生成速率', null, () => {
     adjust({ throughput: config.throughput !== true });
     flush();
   });
-  compactOptions.append(quickLayouts.group, layoutHint, quickModels, compactSwitch, compactHint, throughputSwitch);
+  throughputSwitch.title = '在输入框旁显示每秒生成的 Token 数，悬停查看耗时详情。';
+  const shortcutExtras = element('ringside-shortcut-extras');
+  shortcutExtras.append(compactSwitch, throughputSwitch);
+  compactOptions.append(quickLayouts.group, quickModels, shortcutExtras);
   quickSettings.append(quickSwitch, compactOptions);
 
   function effortToggle(label, key, icon) {
@@ -523,9 +563,13 @@ function installCodexRingsideBackground() {
   fileInput.accept = 'image/*';
   fileInput.hidden = true;
   const pickMissingImage = button('ringside-action', '选择图片', () => fileInput.click());
-  const backgrounds = element('ringside-group');
-  backgrounds.append(sectionTitle('背景', 'image'), sources.group, pickMissingImage, imageControls, effectControls, hint);
-  appearance.append(themeControls, quickSettings, backgrounds, taskSettings, forecastSection, fileInput);
+  const visualOptions = element('ringside-visual-options');
+  visualOptions.append(themeControls, optionRow('背景来源', 'image', sources.group), pickMissingImage, editImage);
+  const backgrounds = element('ringside-preferences ringside-backgrounds');
+  backgrounds.append(visualOptions, imageControls, effectControls, tone, hint);
+  const sidebarSettings = element('ringside-preferences');
+  sidebarSettings.append(taskSettings, forecastSection);
+  appearance.append(backgrounds, quickSettings, sidebarSettings, fileInput);
 
   const style = element('', null, 'style');
   style.id = 'codex-ringside-background-style';
@@ -535,7 +579,9 @@ function installCodexRingsideBackground() {
     /* The app can append its opaque layer after our picture. Keep it underneath. */
     html[${ATTRIBUTE}] ${MAC_BACKDROP} { z-index: -2 !important; }
     html[${ATTRIBUTE}] [data-app-shell-page-surface],
+    /* Recent macOS builds paint the main pane's fill on ::before. */
     html[${ATTRIBUTE}] [data-app-shell-surface-backing],
+    html[${ATTRIBUTE}] [data-app-shell-surface-backing]::before,
     html[${ATTRIBUTE}] [data-app-shell-main-surface],
     html[${ATTRIBUTE}] [data-app-shell-main-titlebar],
     html[${ATTRIBUTE}] [data-sidebar-navigation-root],
@@ -1001,11 +1047,24 @@ function installCodexRingsideBackground() {
     }
     if (config.source === 'wallpaper') return '显示桌面壁纸，看不到其他窗口';
     if (cropping) return '拖动方框选择保留的区域';
-    return hasImage() ? '拖动预览调整位置，滚轮缩放' : '';
+    return editingImage ? '拖动预览调整位置，滚轮缩放' : '';
+  }
+
+  function showImageEditor(open) {
+    if (open) overviewScroll = appearance.scrollTop;
+    else {
+      flush();
+      cropping = false;
+      cropDraft = null;
+    }
+    editingImage = open;
+    renderPanel();
+    appearance.scrollTop = open ? 0 : overviewScroll;
+    (open ? back : editImage).focus({ preventScroll: true });
   }
 
   function renderFrame() {
-    const width = Math.min(FRAME_MAX[0], FRAME_MAX[1] * innerWidth / innerHeight);
+    const width = Math.min(imageControls.clientWidth, FRAME_MAX[0], FRAME_MAX[1] * innerWidth / innerHeight);
     const height = width * innerHeight / innerWidth;
     frame.style.width = `${width}px`;
     frame.style.height = `${height}px`;
@@ -1112,10 +1171,9 @@ function installCodexRingsideBackground() {
       if (showModel(select, pair[index], quickPickerOptions)) missing = true;
       select.disabled = !quickPickerOptions.size && !pair[index];
     }
-    const hint = missing ? '固定的模型暂不可用，恢复后会自动回到原位。'
-      : !quickPickerOptions.size ? '打开可切换模型的对话后，即可固定常用模型。'
-        : pair.every(Boolean) ? '切换到其他模型时，快捷栏会另外显示当前模型。'
-          : '选择型号即可固定。「自动」优先显示本窗口的常用模型。';
+    const hint = missing ? '固定模型暂不可用，恢复后会自动回到原位。'
+      : !quickPickerOptions.size ? '进入对话后可固定常用模型。' : '';
+    quickModelHint.hidden = !hint;
     if (quickModelHint.textContent !== hint) quickModelHint.textContent = hint;
   }
 
@@ -1203,6 +1261,19 @@ function installCodexRingsideBackground() {
 
   function renderPanel() {
     const { source } = config;
+    const imageReady = hasImage();
+    if (!imageReady) {
+      editingImage = cropping = false;
+      cropDraft = null;
+    }
+    back.hidden = !editingImage && !returnToUsage;
+    brand.hidden = !back.hidden;
+    back.title = editingImage ? '返回外观与布局' : '返回用量面板';
+    back.setAttribute('aria-label', back.title);
+    tabs.hidden = editingImage;
+    editorTitle.hidden = !editingImage;
+    visualOptions.hidden = quickSettings.hidden = sidebarSettings.hidden = editingImage;
+    appearance.toggleAttribute('data-editing-image', editingImage);
     panelNotice.hidden = !notice;
     if (panelNotice.textContent !== (notice ?? '')) panelNotice.textContent = notice ?? '';
     themeControls.hidden = theme === null;
@@ -1210,7 +1281,6 @@ function installCodexRingsideBackground() {
     compactOptions.hidden = config.quickPicker === false;
     const layout = config.quickPickerLayout ?? 'effort';
     for (const [name, node] of quickLayouts.buttons) node.setAttribute('aria-checked', String(name === layout));
-    if (layoutHint.textContent !== layoutHelp[layout]) layoutHint.textContent = layoutHelp[layout];
     renderQuickModels();
     throughputSwitch.setAttribute('aria-checked', String(config.throughput === true));
     compactSwitch.setAttribute('aria-checked', String(config.compactModelButton !== false));
@@ -1222,30 +1292,30 @@ function installCodexRingsideBackground() {
     const forecastOn = config.resetForecast !== false;
     forecastSwitch.setAttribute('aria-checked', String(forecastOn));
     forecastOptions.hidden = !forecastOn;
-    const threshold = config.resetForecastThreshold ?? 40;
-    forecastThresholdField.input.value = String(threshold);
-    forecastThresholdField.output.textContent = `${threshold}%`;
+    forecastThresholdField.update(config.resetForecastThreshold ?? 40);
     renderEffortSettings();
-    const imageReady = hasImage();
     pickMissingImage.hidden = source !== 'image' || imageReady;
-    imageControls.hidden = !imageReady;
-    effectControls.hidden = source === 'default';
-    for (const [name, node] of layouts.buttons) node.setAttribute('aria-checked', String(name === config.layout));
-    for (const item of fields) {
-      item.input.value = String(config[item.name]);
-      item.output.textContent = `${config[item.name]}${item.unit}`;
+    editImage.hidden = !imageReady;
+    if (imageReady && !editingImage) {
+      editImage.style.backgroundImage = `url("${editedImage().url}")`;
+      const summary = `${layouts.buttons.get(config.layout)?.textContent ?? ''} · ${config.zoom}%`;
+      if (imageSummary.textContent !== summary) imageSummary.textContent = summary;
     }
+    imageControls.hidden = !editingImage;
+    effectControls.hidden = cropping || (!editingImage && !SCREEN_SOURCES.has(source));
+    for (const [name, node] of layouts.buttons) node.setAttribute('aria-checked', String(name === config.layout));
+    for (const item of fields) item.update(config[item.name]);
     editActions.hidden = cropping;
     cropActions.hidden = !cropping;
     layouts.group.hidden = cropping;
     zoomField.wrapper.hidden = cropping;
     xField.wrapper.hidden = cropping;
     yField.wrapper.hidden = cropping;
-    tone.hidden = cropping;
+    tone.hidden = !editingImage || cropping;
     blurField.wrapper.hidden = source === 'glass';
     hint.textContent = hintText();
     hint.hidden = !hint.textContent;
-    if (imageReady) renderFrame();
+    if (editingImage) renderFrame();
     positionPanel();
   }
 
@@ -1450,16 +1520,20 @@ function installCodexRingsideBackground() {
   }
 
   function cropArea(original, width, height) {
-    const scale = Math.min(width / original.width, height / original.height);
+    // Leave room for the handles when the selection reaches the image edges.
+    const inset = Math.min(7, width / 4, height / 4);
+    const scale = Math.min((width - 2 * inset) / original.width, (height - 2 * inset) / original.height);
     const shownWidth = original.width * scale;
     const shownHeight = original.height * scale;
     return { left: (width - shownWidth) / 2, top: (height - shownHeight) / 2, width: shownWidth, height: shownHeight };
   }
 
   function setCropping(next) {
+    const restoreFocus = cropping && !next && editingImage;
     cropping = next;
     cropDraft = next ? (config.crop ?? { x: 0, y: 0, w: 1, h: 1 }) : null;
     if (!panel.hidden) renderPanel();
+    if (restoreFocus) cropButton.focus({ preventScroll: true });
   }
 
   function startCrop() {
@@ -1544,6 +1618,8 @@ function installCodexRingsideBackground() {
 
   function closePanel({ returnFocus = false } = {}) {
     if (panel.hidden) return;
+    editingImage = false;
+    returnToUsage = null;
     scaleDrag = null;
     flush();
     setCropping(false);
@@ -1551,12 +1627,13 @@ function installCodexRingsideBackground() {
     panel.hidden = true;
   }
 
-  function openPanel(target, section) {
+  function openPanel(target, section = lastPage ?? (config.autoEffort ? 'new' : 'appearance'), onBack) {
     panel.toggleAttribute('data-task-settings', section === 'tasks');
+    returnToUsage = onBack;
     anchor = target;
     if (!unreadNotice) notice = null;
     unreadNotice = false;
-    const page = section ? 'appearance' : lastPage ?? (config.autoEffort ? 'new' : 'appearance');
+    const page = pages.has(section) ? section : 'appearance';
     selectPage(page, false);
     panel.hidden = false;
     pages.get(page).body.scrollTop = 0;
@@ -1583,6 +1660,7 @@ function installCodexRingsideBackground() {
     // The open native picker handles the first Escape and restores focus.
     if (CUSTOM_SELECT && panel.querySelector('select:open')) return;
     if (cropping && !appearance.hidden) setCropping(false);
+    else if (editingImage) showImageEditor(false);
     else closePanel({ returnFocus: true });
   };
   const onResize = () => {
@@ -1652,9 +1730,9 @@ function installCodexRingsideBackground() {
       effortMessage = activeJudge && typeof text === 'string' ? text : '';
       if (!panel.hidden) renderPanel();
     },
-    togglePanel(target, section) {
+    togglePanel(target, section, onBack) {
       if (!panel.hidden) return closePanel({ returnFocus: true });
-      openPanel(target, section);
+      openPanel(target, section, onBack);
       if (section === 'tasks') taskModes.buttons.get(config.taskTabs?.mode ?? 'active')?.focus();
       if (section === 'forecast') {
         forecastSwitch.scrollIntoView?.({ block: 'nearest' });

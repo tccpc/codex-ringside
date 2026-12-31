@@ -13,6 +13,8 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-657380?style=flat-square" alt="MIT License"></a>
 </p>
 
+Also use Antigravity on macOS? [Antigravity Ringside](https://github.com/tccpc/antigravity-ringside) adds quota rings, live token speed and project tabs. [Download the latest release](https://github.com/tccpc/antigravity-ringside/releases/latest).
+
 <p>
   <a href="#install-in-30-seconds">⚡ Install</a> ·
   <a href="#features-and-live-demos">✨ Features & Demos</a> ·

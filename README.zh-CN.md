@@ -13,6 +13,8 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-657380?style=flat-square" alt="MIT License"></a>
 </p>
 
+也在 Mac 上用 Antigravity？[Antigravity Ringside](https://github.com/tccpc/antigravity-ringside) 提供额度圆环、实时生成速率和项目任务栏，可与 Codex Ringside 同时使用。[下载最新版](https://github.com/tccpc/antigravity-ringside/releases/latest)
+
 <p>
   <a href="#30-秒快速安装">⚡ 一键安装</a> ·
   <a href="#核心功能一览">✨ 功能与动画演示</a> ·

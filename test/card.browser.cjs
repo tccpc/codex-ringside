@@ -1400,6 +1400,8 @@ test('effort bounds, judge choices and the disclosure appear together and retain
   await awaitEffort('high');
   await page.waitForTimeout(1650);
   assert.deepEqual(await page.evaluate(() => window.judgments), []);
+  // Changing the bounds can reclassify the previous draft before the next fill on slow runners.
+  await editor.clear();
   await page.evaluate(() => window.setBackground({ effortMin: 'medium', effortMax: 'high' }));
   await editor.fill('思考强度：Ultra。修改一个错别字');
   await page.waitForTimeout(250);

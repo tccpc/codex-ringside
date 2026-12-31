@@ -1,168 +1,88 @@
+<div align="center">
+
 # Codex Ringside
 
-English · [简体中文](README.zh-CN.md)
+**One-click model, effort & speed controls · Live tok/s meter · Local token usage · Reset radar · Auto-selection · Task tabs · Custom backgrounds for Codex on macOS**
 
-Switch models, reasoning effort and speed directly in the Codex composer on macOS. Track local token usage, switch between project tasks and optionally let Ringside choose reasoning effort for new tasks.
+**English** · [简体中文](README.zh-CN.md)
 
-Hover over the sidebar rings to see your plan, remaining allowance, credit balance, reset times and reset cards. Click a ring to configure **自动选择** (Automatic selection) or customize your background and task bar under **外观与布局** (Appearance and layout). The hover panel's usage-menu button preserves the native menu and its management actions.
+<p>
+  <a href="https://github.com/tccpc/codex-ringside/releases/latest"><img src="https://img.shields.io/github/v/release/tccpc/codex-ringside?style=flat-square&color=087c60&label=Release" alt="Latest Release"></a>
+  <img src="https://img.shields.io/badge/macOS-13%2B%20(Apple%20Silicon%20%26%20Intel)-1f2328?style=flat-square&logo=apple&logoColor=white" alt="macOS 13+">
+  <img src="https://img.shields.io/badge/Install-Zero%20Dependencies-2563eb?style=flat-square" alt="Zero Dependencies">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-657380?style=flat-square" alt="MIT License"></a>
+</p>
 
-Credit balances are grouped and rounded to whole credits, including zero. Unlimited balances are labeled explicitly, and missing balances are omitted. Credit-only accounts show a balance summary instead of a percentage ring. Account changes, connection failures and data older than 150 seconds clear old account values. On older clients without a compatible usage button, a separate ring opens Ringside settings. Removing the add-on restores the native icon.
+<p>
+  <a href="#install-in-30-seconds">⚡ Install</a> ·
+  <a href="#features-and-live-demos">✨ Features & Demos</a> ·
+  <a href="#updates-migration-and-maintenance">🔄 Updates & Ops</a> ·
+  <a href="#security-and-privacy">🔒 Security & Privacy</a> ·
+  <a href="#development-and-contributing">🛠 Contributing</a>
+</p>
 
-**Unofficial community add-on. Not affiliated with or endorsed by OpenAI.** Parts are adapted from [Codex Usage Card](https://github.com/Lorie7813/codex-usage-card); see [NOTICE](NOTICE).
+<p><sub>Unofficial community add-on. Not affiliated with or endorsed by OpenAI. Leaves the signed app bundle untouched and uninstalls cleanly.<br>Parts are adapted from <a href="https://github.com/Lorie7813/codex-usage-card">Codex Usage Card</a>; see <a href="NOTICE">NOTICE</a>.</sub></p>
 
-![Usage ring and background settings](https://raw.githubusercontent.com/tccpc/codex-ringside/main/docs/images/background-settings.png)
+<br>
 
-## Local usage
+<img src="https://raw.githubusercontent.com/tccpc/codex-ringside/main/docs/images/background-settings.png" width="880" alt="Codex Ringside overview: sidebar allowance rings, background settings panel and custom desktop styling">
 
-Hover over the ring to see **本机用量**. Choose today, the last seven local calendar days including today, or a current allowance window. Each window starts one server-reported duration before its reset time. Daily totals and reset times use the same system time zone.
+</div>
 
-- Switch between **任务** (tasks), **模型** (models) and **每日** (days). Select a date to inspect its tasks and models. Lists of more than eight tasks support search by title or the short ID shown for unnamed tasks.
-- The charts show token and cost trends. The bars show the share of input served from cache and the share of output used for reasoning.
-- Token counts use 万 (10,000) and 亿 (100,000,000) with up to two decimal places. Hover over a count for its exact value.
-- Total tokens equal input plus output. Input includes cache hits and output includes reasoning. Ringside merges continued logs for the same task and counts duplicate archive records once. Subagents count toward the parent task when they share a session ID.
-- Ringside estimates USD per request using bundled [OpenAI API text rates](https://developers.openai.com/api/docs/pricing.md) for the model and recorded speed. Fast (formerly Priority) and Ultrafast have separate rates. Requests without a recorded speed use Standard rates. Speed premiums leave token counts unchanged.
-- Cache writes assume 30-minute retention. Estimates exclude tool fees and requests without a published rate for the model and speed. A dash means no price is available. An asterisk marks a subtotal that excludes unpriced tokens.
+---
 
-These figures cover records on this Mac. They can differ from account-wide usage and actual charges. See [Security and privacy](#security-and-privacy) for account matching and gaps in the records.
+## Why Codex Ringside?
 
-<img src="https://raw.githubusercontent.com/tccpc/codex-ringside/main/docs/images/local-usage.png" width="396" alt="Local usage by task with sample data">
+Power users of the Codex desktop app on macOS often run into the same friction points: **too many clicks to switch models or effort**, **no live output speed**, **unclear per-task token usage**, **forgetting to dial down effort for small edits**, and **juggling tasks across projects**.
 
-## Output speed
+Codex Ringside solves them all in one lightweight add-on:
 
-Enable **显示生成速率** under **外观与布局 → 模型与强度快捷栏**. Hover or focus the label to compare the last 10 seconds of active generation with the current turn and up to 10 recent batches for the same model and tier. While the next request waits for output, the label keeps the recent speed from matching samples in this thread. Turn statistics reset immediately. Starting a new turn after more than 10 minutes of inactivity clears the previous speed samples. Output counts arrive in batches. Per-turn usage records take priority. Older logs use matching snapshots within the same turn and provider, so incomplete logs can produce approximate counts. Reported tool waits and known first-token latency are excluded. These are estimates, not server-side timings.
+| Highlight | What you get |
+| --- | --- |
+| ⚡ **Zero-dependency install** | One command installs a **private Node runtime and precompiled native helper**—no Node, npm, Homebrew, Xcode tools, or `sudo` needed |
+| 🎯 **Faster composer workflow** | Switch models, reasoning effort, Fast / Ultra Fast, and project tasks in a single click without digging through nested menus |
+| 📊 **Transparent quota & speed** | Segmented sidebar rings, per-task & per-model token breakdowns with API USD estimates, plus live `tok/s` and TTFT telemetry |
+| 🧠 **Smarter quota spending** | Optional first-draft auto-selection matches difficulty to effort, model, and speed; the global reset radar helps time heavy runs |
+| 🛡 **Non-invasive & private** | **Never modifies `app.asar` or app signatures**; usage stays in memory, local rules keep drafts inside the window, zero telemetry |
 
-During a turn, ≈ marks the time from task start to the first assistant message start. If reasoning came first the panel labels it as first reply latency instead. A tool or a completed usage batch before any reply defers TTFT until completion. Only the final reported TTFT affects speed calculations.
+> [!TIP]
+> **Requirements**: macOS 13+ (Apple Silicon or Intel) and a signed-in compatible desktop client. Developed and verified on `/Applications/ChatGPT.app` (`26.1027.30824`); other host versions rely on compatible internal interfaces. CLI and panel labels currently use Chinese.
 
-The label is off by default. With the shortcuts enabled and enough space, it keeps a fixed position and shows — tok/s on drafts and whenever there is no matching measurement. The eight tooltip fields fill independently. A completed turn without official TTFT shows a dash. No cross-thread reference values are used.
+---
 
-Only samples from the same model, speed tier and provider are combined. Login changes clear the measurement window. For a thread with a different known creator, eligibility is inferred from the sign-in boundary because the client does not expose per-turn identity.
-
-Restarting or updating the agent preserves the measurement boundary when the same account and sign-in file are confirmed. A missing or invalid checkpoint can delay measurements in older threads until the next request.
-
-## Bottom task tabs
-
-Click a tab at the bottom of the window to open the task through the Codex sidebar. Tabs are grouped by project. A blue spinner marks running tasks, a green check marks unread tasks for review, and amber icons indicate requests for approval or input. Opening a task can clear its unread marker. Ringside can only show local tasks that Codex has loaded in the sidebar, including rows it keeps loaded in collapsed projects.
-
-Click the usage ring and open **外观与布局 → 底部任务栏 · 项目分组**, or use the settings button at the right end of the bar. Choose **仅有任务时** (default, hide empty projects), **项目常显** (show all projects) or **关闭标签栏** (hide the bar). Click a project name in the bottom bar to start a new chat. When the sidebar lists that project, it scrolls into view and is briefly highlighted. Click a task title to resume the existing chat.
-
-Right-click a project name or focus it and press Shift+F10. Choose **固定到底栏** to pin the project or **取消固定** to unpin it. Pinned projects stay on the left in pin order and scroll independently. You can also right-click a project in the sidebar and choose **固定到底栏** or **取消底栏固定**, independently of the built-in Pin action. This works even for empty projects. Pinning from the sidebar when the bar is off re-enables **仅有任务时**.
-
-## One-click model, effort and speed selection
-
-<img src="https://raw.githubusercontent.com/tccpc/codex-ringside/main/docs/images/quick-picker.png" width="856" alt="Effort-first, scale, minimal and model-first layouts with sample data">
-
-The shortcut bar shows model names, versions, effort and speed. Click another model to keep the current effort or click a level to keep the current model. By default, the native button collapses to **…**. Click it to open the original Codex menu.
-
-**To change both settings, hover over a model name or click the highlighted model, then click a level in the desired model's row.** With the current model focused, press Enter to open the list, use the arrow keys to move, then press Enter to select or Escape to dismiss.
-
-The grid lists models and versions down the left and effort levels across the top. A blue check marks the current pair. Hover over a dot to preview the level and click anywhere in the cell to select it. A dash marks an unavailable combination. Codex still handles any required Ultra confirmation. As space shrinks, the bar collapses to leave room for native controls.
-
-**One lightning bolt selects Fast and two select Ultra Fast.** Click the active icon again to restore Standard. If the current model lacks a speed, hover over the dimmed icon to see a compatible model at the current effort. Click the named combination at the bottom of the menu to switch both. Acceleration can use more quota. Ultra Fast is independent of Ultra reasoning effort.
-
-Manual choices apply to the current draft or thread and take priority over automatic selection. Global defaults stay unchanged. The bar works with automatic selection off.
-
-When automatic selection is enabled, the highlights slide to the new settings. Manual clicks and sending take effect immediately. Ringside skips these transitions when Reduce Motion is on.
-
-Click the usage ring and open **外观与布局 → 模型与强度快捷栏**. The layout changes immediately and persists across restarts without changing your model, effort or speed.
-
-**Pin your preferred models** with **左侧常显模型** (left) and **右侧常显模型** (right). For example, pin GPT-6.3 Astra on the left and GPT-6.2 Astra on the right. Pins are saved locally. If you switch to a third model, the bar shows it alongside the pins when space permits and highlights the active model. Temporarily unavailable pins return to their positions when available again.
-
-Both slots default to **自动** (Automatic). Switching between the two shortcuts keeps them in place. When a slot needs filling, the bar favors the models you switch to most often through the shortcuts in this window. The most recent choice wins a tie. Counts stay in memory for the lifetime of the window.
-
-| Layout | Controls |
-|---|---|
-| 强度优先 (default) | Click an effort on the left, speed in the middle or model on the right. Unavailable levels are dimmed. |
-| 刻度 | Hover to preview, then click or drag to a stop. Press Escape or release outside the scale to cancel. |
-| 极简 | Hover over or click the current effort or model to reveal the other choices. |
-| 模型优先 | Keep the original order of model, effort and speed. |
-
-Both display switches are on by default.
-
-- Turn off **精简原生模型按钮** to restore the original model name, effort and speed icon while keeping the shortcuts.
-- Turn off **模型与强度快捷栏** to use only the native controls. Re-enabling the bar restores your previous compact button preference.
-
-## Automatic reasoning effort, model and speed for new tasks
-
-Click the usage ring, open **自动选择** (Automatic selection) and enable **自动选择思考强度** (Automatic reasoning effort). This preference is off by default and persists across restarts.
-
-**Only the first draft of a new task is eligible.** Type or paste your request and check the selection in the native Codex picker. Manual choices take precedence for the rest of that draft. Follow-ups leave the selection alone, and global defaults stay unchanged.
-
-The six-level scale shows the allowed range, initially **Light to Extra High**. Drag either endpoint or click a level to move the nearer bound. To allow all six levels, keep **最低强度** at Light and raise **最高强度** to **Ultra**. Each level must be supported by the selected model and enabled in Codex. Ultra can use subagents. Any confirmation Codex requires remains up to you.
-
-| Example request | Local suggestion before applying limits |
-|---|---|
-| Fix a typo in the README | Light |
-| Add a button to the home page | Medium |
-| Debug a login crash | High |
-| Refactor the entire project | Extra High |
-| Redesign the UI across the entire app. Keep the interactions unchanged. | Extra High |
-| Plan a zero-downtime production migration | Extra High |
-| Formally verify a single distributed protocol for all possible interleavings | Max |
-| Redesign the UI and interactions across the entire app | Ultra |
-| Run independent tasks in parallel to refactor the cache, debug a memory leak and conduct a security audit | Ultra |
-
-Set equal bounds to lock the effort, or request a level on its own line, such as `Reasoning effort: High`. Ringside chooses the nearest available level within the bounds or keeps the current selection if none qualifies. A missing level alone never triggers Ultra.
-
-**判断模型** (Classifier) defaults to local rules. For model-based classification, try GPT-6 Luna first or switch to GPT-6.2 Sol. See [OpenAI’s model selection guidance](https://developers.openai.com/api/docs/guides/model-selection). The classifier estimates difficulty independently of execution model bounds.
-
-**Choosing a classifier model sends draft text before submission and uses additional allowance.** Local rules apply as you type, so you can send immediately. After a pause of about half a second in the focused composer, the classifier reviews the choice in the background. Edits cancel an outdated request. Ringside can review a quick revision immediately after the next pause, then allows one more request every four seconds during continuous edits. Sending early, a timeout or an unavailable classifier leaves the local choice in effect. Explicit effort requests and equal bounds skip remote classification.
-
-Ringside classifies common greetings such as `hi` and simple arithmetic such as `1+1` locally as Simple. If you continue typing a request such as “Hi, help me debug a login crash”, Ringside reassesses the full draft.
-
-Ringside considers what will change and how widely it applies. A product-wide redesign can split visual design and interaction flows between agents. Editing one page, recoloring every button or requesting sequential work does not qualify on that basis. Clear local Ultra selections skip classifier review. Your effort bounds, model support and any Codex confirmation still apply.
-
-The rules and classifier prompt draw on [OpenAI reasoning guidance](https://developers.openai.com/api/docs/guides/reasoning#reasoning-effort) and the [Codex models guide](https://developers.openai.com/codex/models/). Ringside's estimates can be wrong.
-
-### Execution model and speed
-
-Under **自动选择**, **跨模型自动选择** (Automatic model selection) and **自动选择速度** (Automatic speed) are separate switches. Both are off by default. Model and speed follow task difficulty, so raising the effort floor to High still leaves a typo fix in the Simple category.
-
-**最低模型** and **最高模型** optionally set the lowest and highest execution models. Both default to **不限** (unrestricted). Set them to the same model to pin it. A minimum of GPT-6.2 Sol raises a simple task from GPT-6 Luna to Sol without changing the saved preference or restricting the classifier. The panel previews the effective choices. Clearing the bounds restores your preferences.
-
-Ringside orders the model families Luna, Terra, Sol and Astra, with older versions first in each family. Performance depends on the task. With either bound set, Ringside looks for the nearest model in that interval that supports an allowed effort. If none qualifies, the native selection stays unchanged. Without bounds, an unavailable preference falls back to the current model.
-
-| Difficulty | Suggested model | Automatic speed preference |
-|---|---|---|
-| Simple (Light) | GPT-6 Luna | Standard |
-| Routine (Medium) | GPT-6.2 Sol | Fast → Standard |
-| Complex (High or above) | GPT-6.3 Astra | Ultra Fast → Fast → Standard |
-
-Enable **自动选择速度** and allow Fast and Ultra Fast separately. Both [consume additional usage](https://learn.chatgpt.com/docs/agent-configuration/speed). With neither checked, automatic speed chooses Standard. Unsupported or disallowed tiers are skipped. If speed eligibility is unknown or managed by your organization, Ringside leaves the native setting alone. Speed selection never changes the model. Ultra Fast speed and Ultra reasoning are separate settings.
-
-## Install
-
-One-command installation requires **macOS 13+** (Apple Silicon or Intel) and a signed-in compatible desktop client. **You do not need Node.js, npm, Homebrew or Xcode Command Line Tools.** The release includes a private Node runtime and a precompiled helper. The development host is `/Applications/ChatGPT.app`, version `26.1027.30824`; other host versions depend on compatible internal interfaces. CLI and panel labels currently use Chinese.
+## Install in 30 seconds
 
 ### Option 1: One-command install (recommended)
 
-Paste into Terminal:
+Paste this command into Terminal (available starting with release `0.2.0`):
 
 ```bash
 curl -fsSL https://github.com/tccpc/codex-ringside/releases/latest/download/install.sh | /bin/bash
 ```
 
-Available starting with release **0.2.0**. The script selects your native architecture (including Apple Silicon terminals running under Rosetta), downloads a release bundle over HTTPS, checks its SHA-256, and installs under your user account. It does not use or change your system Node, shell configuration or Homebrew installation; no `sudo` is required. The background task also uses the private runtime. Installation leaves an already-open desktop session running.
+The installer detects your native architecture (including Apple Silicon terminals running under Rosetta), downloads the release bundle over HTTPS, verifies its SHA-256 checksum, and installs under your user account. **It does not touch your system Node, Homebrew, or shell config, and leaves open desktop sessions running.**
 
-If rings do not appear, save your work, quit the desktop app with ⌘Q, and reopen its original icon. The add-on may reopen a freshly launched client once, subject to the safeguards below.
+If the sidebar rings do not appear right away, save your work, quit the desktop app with `⌘Q`, and reopen its original icon.
 
-Observe mode disables that startup handoff:
+<details>
+<summary><b>More install options (observe mode, custom host path, inspect script, pin version)</b></summary>
 
-```bash
-curl -fsSL https://github.com/tccpc/codex-ringside/releases/latest/download/install.sh | /bin/bash -s -- --observe
-```
+- **Observe mode** (disables automatic startup relaunch handoff):
+  ```bash
+  curl -fsSL https://github.com/tccpc/codex-ringside/releases/latest/download/install.sh | /bin/bash -s -- --observe
+  ```
+- **Custom host path** (export before running the installer):
+  ```bash
+  export CODEX_RINGSIDE_APP="/Applications/ChatGPT.app"
+  ```
+- **Inspect first or pin a version**: download `install.sh` from [Releases](https://github.com/tccpc/codex-ringside/releases), review it, then run `/bin/bash install.sh` or pass `--version 0.8.1`.
+- **Day-to-day commands** (no npm required):
+  ```bash
+  "$HOME/Library/Application Support/CodexRingside/bin/codex-ringside" status
+  "$HOME/Library/Application Support/CodexRingside/bin/codex-ringside" uninstall
+  ```
 
-To inspect the installer before running it, download `install.sh` from [Releases](https://github.com/tccpc/codex-ringside/releases), read it, then run `/bin/bash install.sh`. Use `--version 0.2.0` to select an exact release. To set a custom host path, export it before running the one-command installer:
-
-```bash
-export CODEX_RINGSIDE_APP="/Applications/ChatGPT.app"
-```
-
-After installation, status and uninstall work without npm:
-
-```bash
-"$HOME/Library/Application Support/CodexRingside/bin/codex-ringside" status
-"$HOME/Library/Application Support/CodexRingside/bin/codex-ringside" uninstall
-```
+</details>
 
 ### Option 2: Ask an AI assistant
 
@@ -179,7 +99,8 @@ Report whether the agent is running and the ring is placed, and give the uninsta
 If needed, ask me to save my work and reopen the client manually. Do not close or force-quit it.
 ```
 
-### Option 3: npm / source installation
+<details>
+<summary><b>Option 3: Developer npm / source install & file locations</b></summary>
 
 For developers who already have **Node.js 22+ and Xcode Command Line Tools**:
 
@@ -187,146 +108,323 @@ For developers who already have **Node.js 22+ and Xcode Command Line Tools**:
 npx codex-ringside@latest install
 ```
 
-This path compiles the Swift helper locally. It requires a working system Node; if `npx` crashes with a missing Homebrew dynamic library, use Option 1. Downloading the npm package alone never installs or starts the agent: there are no install lifecycle hooks. npm users can continue using `npx codex-ringside@latest <command>` for status, background settings and uninstall.
+This compiles the Swift helper locally with no install lifecycle hooks (downloading alone never starts the agent). If `npx` crashes with a missing Homebrew library, use Option 1. npm users can run `npx codex-ringside@latest <command>` for status, backgrounds, and uninstall.
 
 | Location | Contents |
 | --- | --- |
-| `~/Library/Application Support/CodexRingside` | Program, private Node and its license (one-command install), helper, settings and state |
-| `~/Library/LaunchAgents/com.codexringside.agent.plist` | Background agent |
-| `~/Library/Logs/CodexRingside` | Agent logs |
-| `~/Library/Application Support/CodexRingside Backups` | Local installation/migration backups |
+| `~/Library/Application Support/CodexRingside` | Program, private Node & license (one-command install), helper, settings and state |
+| `~/Library/LaunchAgents/com.codexringside.agent.plist` | Background LaunchAgent |
+| `~/Library/Logs/CodexRingside` | Agent and auto-update logs |
+| `~/Library/Application Support/CodexRingside Backups` | Local installation and migration backups |
 
-Host resolution order: `CODEX_RINGSIDE_APP`, legacy `CODEX_PLUS_APP`, saved path, then `/Applications/ChatGPT.app`.
+Host resolution order: `CODEX_RINGSIDE_APP` → legacy `CODEX_PLUS_APP` → saved path → `/Applications/ChatGPT.app`.
 
-## Upgrade and migrate from Codex Plus
+</details>
 
-**Automatic updates are enabled by default.** About one minute after the agent starts, it checks the latest stable GitHub Release, then checks every six hours. Check times survive restarts. A newer release is downloaded for the running architecture, verified against its SHA-256 manifest, checked for the expected version/runtime, and installed with its private Node. Drafts, prereleases and downgrades are skipped. Failed checks or installations retry after one hour.
+---
 
-An independent update job restarts only the Ringside agent, leaving the desktop session open. The app path, observe mode, background, images and update preference are preserved. Files are backed up before replacement; if the new watcher fails to become ready, the installer restores previous files, runtime and service state. Uninstalling, reinstalling or disabling updates during a download cancels that automatic installation. A lock prevents overlapping installation, update replacement and uninstall operations.
+## Features and live demos
 
-```bash
-"$HOME/Library/Application Support/CodexRingside/bin/codex-ringside" update
-"$HOME/Library/Application Support/CodexRingside/bin/codex-ringside" update --check
-"$HOME/Library/Application Support/CodexRingside/bin/codex-ringside" update --disable
-"$HOME/Library/Application Support/CodexRingside/bin/codex-ringside" update --enable
-```
+Every demo below is rendered directly from the **real injected UI source** using simulated data (note: UI labels in the app are currently in Chinese).
 
-These commands update immediately, check only, disable or enable automatic updates. `status` includes an `update` object with the installed/latest versions, preference, check times and last error; timestamps are Unix milliseconds. Update logs are in `~/Library/Logs/CodexRingside/update.log` and `update.err.log`. A version-pinned install still follows future stable releases; disable automatic updates to keep a pinned version or source changes.
+### 1. One-click model, reasoning effort and speed selection
 
-Older versions need one manual reinstall to receive this feature. Existing Ringside settings take precedence over Codex Plus settings; first migration preserves the old settings and retires `com.codexplus.agent`.
+**Stop clicking through nested menus.** Models, all six reasoning effort levels, and speed tiers live right in the composer toolbar. Manual picks apply only to the current draft or thread without altering your global defaults.
 
-Backups remain in `CodexRingside Backups/install-*`. `receipt.json` records original paths and service states; `0` contains the previous Ringside installation and `1` the previous Codex Plus installation. Backups can contain private paths and images. Keep them local and remove them manually when satisfied with the upgrade. Uninstall preserves backups.
+<p align="center">
+  <img src="https://raw.githubusercontent.com/tccpc/codex-ringside/main/docs/images/quick-picker-demo.gif" width="840" alt="One-click effort switching, Fast/Ultra Fast lightning toggles and 2D model-effort matrix (sample data)">
+  <br><sub>Demo: switch effort → toggle Fast / Ultra Fast → open the 2D grid to change both model and effort in one click (sample data)</sub>
+</p>
 
-Reinstalling preserves observe mode; `--observe` explicitly disables startup handoff. To re-enable it, unload the agent, set `allowClientRestart` to `true` in the installed `settings.json`, then reinstall. npm/source users can use `npx codex-ringside@latest update`; a successful update switches the managed installation to the standalone bundle with private Node, without changing the source checkout. `npx codex-ringside@latest install` continues to require development tools.
+- **Direct one-click controls**: Click another model to keep your effort, or click an effort level to keep your model. The native trigger condenses to `…` by default and still opens the original Codex menu.
+- **2D model × effort grid**: Hover over a model name or click the active model (or focus and press `Enter`, move with arrows, confirm with `Enter`, dismiss with `Esc`) to preview and switch both settings in one click. Unavailable pairs show a dash; any required Ultra confirmation stays with Codex.
+- **Lightning speed toggles**: One bolt selects **Fast**, two select **Ultra Fast**; click the active icon again to return to Standard. If the current model lacks a tier, hover over the dimmed bolt to click a named cross-model option at the bottom of the menu (acceleration may use more quota; **Ultra Fast speed and Ultra reasoning effort are independent**).
+- **Pin favorite models**: Under **外观与布局 → 模型与强度快捷栏**, pin **左侧常显模型** (left) and/or **右侧常显模型** (right) across restarts. Both default to **自动** (Automatic): switching between two shortcuts keeps them in place, and empty slots favor the models you pick most often in the current window (counts clear on close). Switching to a third model displays it alongside pins when space permits.
+- **Smooth motion & compact reflow**: Automatic updates slide highlights smoothly while manual clicks and sending apply immediately (animations respect Reduce Motion). Narrow windows progressively collapse controls so native buttons always fit.
 
-## Background controls
+<p align="center">
+  <img src="https://raw.githubusercontent.com/tccpc/codex-ringside/main/docs/images/quick-picker.png" width="840" alt="Effort-first, scale, minimal and model-first shortcut bar layouts (sample data)">
+  <br><sub>Four built-in layouts selectable under 外观与布局 → 模型与强度快捷栏 (changes apply immediately and persist)</sub>
+</p>
 
-A fresh installation automatically applies the bundled wallpaper: image source, cover layout, 134% zoom, top-left alignment, zero transparency and blur, 100% brightness/contrast/saturation, and no crop. The image is stored inside the add-on's directory; no separate download or file selection is needed. Upgrades, reinstalls and Codex Plus migrations preserve existing images and settings, including leaving backgrounds off for users who never enabled them. You can change the image, adjust the controls or turn the background off at any time. Framing varies with window proportions; the client's light/dark appearance setting is preserved.
+| Layout | Controls |
+| --- | --- |
+| **强度优先 (default)** | Effort on the left, speed in the middle, models on the right; unsupported levels dim |
+| **刻度** | Hover to preview, click or drag to a stop; press `Esc` or release outside to cancel |
+| **极简** | Shows only the active effort and model; hover or click to reveal options |
+| **模型优先** | Original order: model, effort, then speed |
 
-Click a ring and select **外观与布局** (Appearance and layout), or go there directly with **背景设置** in the hover panel. Right-clicking the ring or pressing Enter, Space or Shift+F10 while focused also opens settings. Panel changes apply immediately. CLI changes apply within five seconds.
+Both toggles default to on: turn off **精简原生模型按钮** to restore the full native button while keeping shortcuts, or turn off **模型与强度快捷栏** to use only native controls (re-enabling restores your previous compact preference).
 
-Open the native usage menu from the hover panel or press ArrowDown while the ring is focused. This entry is hidden on clients without a compatible native usage button.
+---
+
+### 2. Live output speed & first-token latency (TTFT)
+
+**Know how fast a turn is actually streaming.** Enable **显示生成速率** under **外观与布局 → 模型与强度快捷栏** to place a live `tok/s` chip next to the shortcuts. Hover or focus it to inspect **eight metrics**.
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/tccpc/codex-ringside/main/docs/images/throughput-demo.gif" width="820" alt="Live tok/s meter chip and 8-metric speed details popover (sample data)">
+  <br><sub>Demo: live streaming speed and ≈ TTFT estimate updating into exact post-turn timing across all 8 fields (sample data)</sub>
+</p>
+
+- **8 independent metrics**: Compares **recent speed** (last 10 seconds of active generation), **current/last turn speed**, and **historical average** (up to 10 recent batches for the same model and tier), alongside **output tokens**, **TTFT**, **generation time (est.)**, **tool wait time**, and **total duration**.
+- **Live latency feedback**: Uses `≈` for estimated time to first assistant message start during a turn (or labels it as first reply latency if reasoning started first). Official TTFT replaces the temporary estimate when available and is the only value used in speed math.
+- **Stable width**: Off by default. When enabled with enough room, the chip keeps a fixed width (and yields before any shortcut compresses), showing `— tok/s` on drafts or without matching samples.
+
+<details>
+<summary><b>Expand for throughput methodology and account boundaries</b></summary>
+
+- Output counts arrive in batches and subtract reported tool waits and known TTFT. Per-turn usage records take priority; older logs match snapshots within the same turn and provider (incomplete logs yield approximate counts). Values are local estimates, not server-side timings.
+- A tool call or completed usage batch before any reply defers TTFT until turn completion; missing official TTFT displays `—`.
+- Only samples from the same thread, provider, model, and speed tier are combined—no cross-thread reference values are used. Consecutive requests retain valid recent speed while resetting turn details immediately; starting a turn after more than 10 minutes of inactivity clears prior samples.
+- Account changes clear the window. Restarting or updating the agent preserves the boundary when the account and sign-in file match; a missing or invalid checkpoint may delay old-thread measurements until the next request.
+
+</details>
+
+---
+
+### 3. Sidebar allowance rings & local token usage
+
+**See your remaining quota and local token spend without leaving Codex.** Ringside replaces the native sidebar usage icon in place (preserving the native usage menu and management actions) and opens a rich breakdown on hover.
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/tccpc/codex-ringside/main/docs/images/local-usage-demo.gif" width="492" alt="Hover allowance rings for local usage across Today, Last 7 days, Daily drill-down and Models (sample data)">
+  <br><sub>Demo: hover dual rings → switch to Last 7 days → open Daily and drill into a peak day → view Models (sample data)</sub>
+</p>
+
+- **Glanceable allowance rings**: Renders one segmented ring per valid server window (e.g., 5-hour / weekly), shifting from teal-green to amber (≤50%) and red-orange (<10%). Hover details show your plan, reset times, reset cards, and credit balances (rounded whole credits, explicit `0` or unlimited label; credit-only accounts omit percentage rings). Stale data (>150s), disconnects, and account switches clear old values immediately.
+- **Multi-view local analytics**: Switch between **今日** (today), **近 7 天** (last 7 local calendar days), and active allowance windows. Inspect by **任务** (tasks), **模型** (models), or **每日** (days), click any date to drill in, and search lists of more than 8 tasks by title or short ID.
+- **Trends & efficiency bars**: Mini charts plot token and cost trends while bars show **cache-hit share of input** and **reasoning share of output**. Counts format with 万 / 亿 and show exact values on hover.
+- **Native menu preserved**: Click **用量菜单** in the tooltip or press `ArrowDown` when focused to open the original menu. Older clients without a compatible button fall back to a standalone ring; uninstalling restores the native icon.
+
+<details>
+<summary><b>Expand for local aggregation & API USD estimate rules (with static reference)</b></summary>
+
+- **Aggregation**: Total tokens = input (including cache hits) + output (including reasoning). Continued task logs merge automatically; duplicate archives count once (retaining recorded speed when available), and subagents sharing a session ID roll up into the parent task.
+- **Cost estimates**: Uses bundled [OpenAI API text rates](https://developers.openai.com/api/docs/pricing.md) matching each request's model and recorded speed tier. **Fast** (formerly Priority) and **Ultrafast** are priced separately; missing speeds use Standard rates. Speed premiums never alter token counts. Cache writes assume 30-minute retention; tool fees are excluded. Missing rates show `—`; an asterisk (`*`) flags subtotals excluding unpriced tokens.
+- Covers records **on this Mac only** and may differ from account-wide usage or actual billing. See [Security and privacy](#security-and-privacy) for account matching rules.
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/tccpc/codex-ringside/main/docs/images/local-usage.png" width="380" alt="Local usage panel static reference (sample data)">
+</p>
+
+</details>
+
+---
+
+### 4. Global reset forecast radar
+
+**Running low on quota—wait for a global reset or burn through it?** Enabled by default, the reset radar fetches anonymous public forecast and announcement feeds right inside the hover tooltip.
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/tccpc/codex-ringside/main/docs/images/reset-radar-demo.gif" width="492" alt="Pulsing sidebar badge and localized Chinese Reset Radar tab (sample data)">
+  <br><sub>Demo: pulsing badge on low quota → compact summary strip → click into the localized Reset Radar tab (sample data)</sub>
+</p>
+
+- **Dual-tab hover card**: Shows a compact summary strip inside the quota view; click it or the **重置雷达** tab for **24h / 6h** probabilities and intervals, scheduled reset countdowns, localized Chinese status summaries, time-since-last-reset vs. recent median pace bars, 24h model skill score, and safe source links.
+- **Categorized announcements**: Recent resets display Simplified Chinese translations tagged as **常规重置** (regular) or **重置卡** (banked reset card), with original English text on hover.
+- **Visual-only corner badges**: A pulsing corner dot highlights **scheduled resets**, **watch/hint boosts**, **high probability** (default 40%), or **recently landed resets**, paired with quota-aware tips. Opening the radar settles the dot to static. **No toasts or system notifications.**
+- **Configurable**: Toggle off or adjust the high-probability threshold (`20%`–`80%`) under **外观与布局 → 全站重置预测提醒**.
+- **Anonymous read-only feeds**: Queries [Codex Forecast](https://codex.lunarwerx.com/) (`/api/v1/forecast`, `/stats`) and [Codex Resets](https://codex-resets.com/zh-CN) (`/api/v1/status`, `/api/v1/resets`, `/zh-CN.md`) at most once every 5 minutes without sending account, prompt, or local data.
+
+---
+
+### 5. Automatic effort, model and speed for new tasks
+
+**Don't waste Astra Ultra on a typo fix—or manually bump effort for a refactor.** Open **自动选择** from the sidebar rings to let Ringside evaluate the **first draft of a new task** automatically.
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/tccpc/codex-ringside/main/docs/images/auto-effort-demo.gif" width="840" alt="Automatic effort, model and speed gliding smoothly across draft complexity, while manual overrides stick (sample data)">
+  <br><sub>Demo: typo fix → bug debug → parallel redesign glides automatically; clicking Extra High manually locks it through further edits (sample data)</sub>
+</p>
+
+- **First draft only; manual always wins**: Typing or pasting selects a level immediately via local rules. Picking a level manually locks the rest of that draft, follow-ups are untouched, and global defaults never change.
+- **Six-level bounds**: Drag either handle or click a stop on the **Light → Ultra** scale (initially **Light to Extra High**). Set equal bounds to lock an effort, or add a standalone line like `Reasoning effort: High` (still constrained by bounds, model support, and Codex confirmations).
+- **Independent model & speed switches**: **跨模型自动选择** (model) and **自动选择速度** (speed) default to off and follow intrinsic task difficulty—raising the effort floor to High still treats a typo fix as Simple. Optional **最低模型 / 最高模型** bounds preview the effective mapping live.
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/tccpc/codex-ringside/main/docs/images/auto-effort-settings.png" width="440" alt="Automatic selection full settings panel with six-level scale, judge model, execution bounds and speed permissions (sample data)">
+  <br><sub>Full 自动选择 panel (off by default, persists across restarts)</sub>
+</p>
+
+| Difficulty | Suggested model | Auto speed preference (opt-in per tier) | Example drafts (local rules) |
+| --- | --- | --- | --- |
+| **Simple (Light)** | GPT-6 Luna | Standard | `Fix a typo in the README`, `hi`, `1+1` |
+| **Routine (Medium)** | GPT-6.2 Sol | Fast → Standard | `Add a button to the home page` |
+| **Complex (High)** | GPT-6.3 Astra | Ultra Fast → Fast → Standard | `Debug a login crash` |
+| **Extra High** | GPT-6.3 Astra | Ultra Fast → Fast → Standard | `Refactor the entire project`, `Redesign the UI across the entire app. Keep the interactions unchanged.` |
+| **Max** | GPT-6.3 Astra | Ultra Fast → Fast → Standard | `Formally verify a single distributed protocol for all possible interleavings` |
+| **Ultra** | GPT-6.3 Astra | Ultra Fast → Fast → Standard | `Redesign the UI and interactions across the entire app`, `Run independent tasks in parallel…` |
+
+<details>
+<summary><b>Expand for local rules vs. judge model, privacy notice & model ordering</b></summary>
+
+- **Local rules (default)**: Instant, zero extra quota, and keeps draft text **inside the renderer**. Greetings (`hi`) and simple math (`1+1`) classify locally as Simple and re-evaluate if you type a real task afterward.
+- **Classifier model (optional)**: Try GPT-6 Luna first or switch to GPT-6.2 Sol. **Note: choosing a classifier model sends up to 4,096 characters of the first draft (both ends for long drafts) through the bundled Codex CLI for an ephemeral read-only check before submission, and consumes additional allowance.** No files, history, or project contents are attached, and drafts are not logged. Reviews trigger after ~0.5s of idle focus (throttled to every ~4s during continuous edits). Sending early, timeouts, explicit effort lines, equal bounds, or clear local Ultra selections skip remote review.
+- **Model bounds**: Families sort as `Luna → Terra → Sol → Astra` (older versions first). With bounds set, Ringside picks the nearest eligible model inside the interval supporting an allowed effort, or leaves the native selection untouched.
+- **Speed tiers**: Separately allow Fast and Ultra Fast (both [consume extra usage](https://learn.chatgpt.com/docs/agent-configuration/speed)); with neither checked, only Standard is used. Unknown or organization-managed speed eligibility leaves native settings alone.
+- Inspired by [OpenAI reasoning guidance](https://developers.openai.com/api/docs/guides/reasoning#reasoning-effort) and the [Codex models guide](https://developers.openai.com/codex/models/). Estimates can be wrong.
+
+</details>
+
+---
+
+### 6. Bottom project task tabs
+
+**Switch between active tasks across projects without scrolling the sidebar.** Tasks group cleanly along the bottom edge with live status indicators.
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/tccpc/codex-ringside/main/docs/images/task-tabs-demo.gif" width="840" alt="Bottom project task tabs showing running/review/attention icons, right-click pinning and task switching (sample data)">
+  <br><sub>Demo: right-click a project to pin it on the left → click the green check task to switch and clear unread state (sample data)</sub>
+</p>
+
+- **Three clear states**: **Blue spinner** = running, **green check** = unread/ready for review, **amber icon** = awaiting approval or input. Tasks listed only in collapsed Recents also update accurately when finished (keeping the running indicator if completion cannot be confirmed).
+- **Project jump & independent pinning**: Click a project name to start a new chat while scrolling and briefly highlighting it in the sidebar. Right-click (or focus and press `Shift+F10`) to choose **固定到底栏** (pin, even for empty projects) into an independent left scroll rail separate from Codex's native Pin. Pinning from the sidebar also works directly.
+- **Three display modes**: Under **外观与布局 → 底部任务栏 · 项目分组** (or the gear button at the right end), choose **仅有任务时** (default, hides empty projects), **项目常显** (show all projects), or **关闭标签栏** (hide bar). Pinning from the sidebar while off re-enables **仅有任务时**.
+- **Scope**: Shows only local tasks currently loaded in the Codex sidebar (including rows kept inside collapsed projects).
+
+---
+
+### 7. Custom backgrounds, desktop wallpaper & native glass
+
+**Personalize your workspace right out of the box.** Fresh installs automatically apply the bundled wallpaper preset (cover, 134% zoom, top-left alignment, zero transparency/blur). Upgrades, reinstalls, and migrations preserve your existing images and preferences.
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/tccpc/codex-ringside/main/docs/images/background-demo.gif" width="800" alt="Switching between bundled image, transparency/blur, desktop wallpaper, glass fallback and light theme (sample data)">
+  <br><sub>Demo: bundled wallpaper → adjust transparency & blur → desktop wallpaper → glass blur fallback → switch to light mode (sample data)</sub>
+</p>
 
 | Source | Behavior |
 | --- | --- |
-| `default` | Original appearance |
-| `image` | Chosen image, positioned within the window |
-| `wallpaper` | Desktop wallpaper aligned with the screen |
-| `glass` | Host system glass, with a blurred-wallpaper fallback |
+| `default` | Original Codex appearance |
+| `image` | Custom image with cover/contain/stretch/center/tile, drag positioning, scroll zoom, crop, and brightness/contrast/saturation controls |
+| `wallpaper` | macOS desktop wallpaper aligned to your window position on screen |
+| `glass` | Host system glass, automatically falling back to blurred wallpaper when unfocused, opaque, or oversized |
 
-Transparency and blur control the effect. Images support cover, contain, stretch, center and tile layouts; drag positioning, scroll-to-zoom, crop and color adjustments. A new image resets position, crop and color while keeping transparency and blur. If transparency would hide a newly chosen image, it returns to 45% unless explicitly overridden.
+- **Two-way theme sync**: Switch **system / light / dark** right at the top of the panel, synchronized with Codex's own appearance setting.
+- **Browser & webview surface shields**: Embedded browser sidebars, main panes, and webviews keep their native opaque surfaces while tracking resizes and corner radii. Terminals, code blocks, canvases, and embeds are left untouched.
+- **Local image copies**: Selecting an image via panel or CLI copies it into `CodexRingside/user-images`, so moving or deleting the original never breaks your background.
 
-The appearance switch uses the host's own system/light/dark setting and synchronizes with its settings page. It is hidden when compatible internal functions cannot be found.
+<details>
+<summary><b>Expand for background CLI commands, wallpaper sites & limitations</b></summary>
+
+#### CLI controls (apply within 5 seconds)
 
 ```bash
+# Set an image with transparency and blur
 "$HOME/Library/Application Support/CodexRingside/bin/codex-ringside" background image ~/Pictures/photo.jpg --transparency 50 --blur 8
+
+# Keep current source; adjust layout, zoom, position or crop (left,top,width,height %; --crop none clears)
 "$HOME/Library/Application Support/CodexRingside/bin/codex-ringside" background --layout contain --zoom 120 --y 20
 "$HOME/Library/Application Support/CodexRingside/bin/codex-ringside" background --crop 10,0,80,60
+
+# Turn custom background off
 "$HOME/Library/Application Support/CodexRingside/bin/codex-ringside" background default
 ```
 
-Options without a source keep the current source. `background` without arguments prints the saved configuration. Crop values are left, top, width and height in percentages; `--crop none` clears the crop. `--help` lists flags and `--version` prints the version; both work without an installed host.
+Run `background` with no arguments to print saved settings, `--help` for flags, or `--version` for the version.
 
-### Limitations
-
-- Native glass depends on the host window state. In the tested host, unfocused, opaque or very large windows lose native glass; the glass source then uses blurred wallpaper. Ringside cannot change native window properties to produce clear transparency.
-- Dynamic/aerial wallpapers may expose a different static image through macOS. Use a chosen image when an exact match matters.
-- Wallpaper changes can take 60 seconds to refresh; alignment can briefly lag during window movement.
-- Background cleanup uses host DOM heuristics. Terminals, code blocks, canvases and embedded web content are left alone; an unfamiliar page may retain opaque areas.
-- Host updates can break rate-limit reading, placement or theme integration. Disable the background or uninstall if problems arise.
-
-### Recommended wallpaper sites
-
-Find a background image on these sites:
+#### Recommended wallpaper sites
 
 | Site | Highlights |
 | --- | --- |
-| [Wallhaven](https://wallhaven.cc/) | A broad wallpaper collection with keyword, resolution and aspect-ratio filters |
-| [WallpaperHub](https://www.wallpaperhub.app/) | Windows, Surface and Fluent Design wallpapers in sizes for different devices |
-| [Peapix](https://peapix.com/) | Bing daily wallpapers and Windows Spotlight images, including landscapes, architecture and nature photography |
-| [Unsplash](https://unsplash.com/wallpapers) | HD photography wallpapers covering nature, travel, animals and more |
-| [Pexels](https://www.pexels.com/search/desktop%20wallpaper/) | A photography library with desktop, 4K and dark wallpaper categories |
+| [Wallhaven](https://wallhaven.cc/) | Large collection with keyword, resolution, and aspect-ratio filters |
+| [WallpaperHub](https://www.wallpaperhub.app/) | Windows, Surface, and Fluent Design wallpapers across screen sizes |
+| [Peapix](https://peapix.com/) | Bing daily wallpapers and Windows Spotlight photography |
+| [Unsplash](https://unsplash.com/wallpapers) | HD nature, travel, and architecture photography |
+| [Pexels](https://www.pexels.com/search/desktop%20wallpaper/) | Desktop, 4K, and dark wallpaper collections |
 
-Download an image to your Mac, click a sidebar ring and open **外观与布局**. Choose the `image` source and select the file. You can also set it as your macOS desktop wallpaper and choose the `wallpaper` source to align the background with your desktop.
+#### Limitations
 
-## Status and troubleshooting
+- Because Ringside does not alter the host window properties, clear see-through transparency to other windows is unavailable. Native glass engages only when focused, not opaque, and smaller than 3840×2160 physical pixels; otherwise Ringside falls back to blurred wallpaper.
+- Dynamic/aerial wallpapers may expose a static fallback image via macOS—use `image` when an exact match matters. Space switches can take up to 60s to refresh wallpaper, and alignment may briefly trail window drags.
+- Host updates can change internal DOM, rate-limit reading, or theme integration; disable the background or uninstall if anything misbehaves.
+
+</details>
+
+---
+
+## Updates, migration and maintenance
+
+### Automatic updates (enabled by default)
+
+About one minute after launch, the agent checks the latest stable GitHub Release and repeats every **6 hours**. Newer bundles matching your architecture are downloaded, SHA-256 verified, and installed with their private Node by an independent updater job that **restarts only the Ringside agent, keeping your Codex session open**. Drafts, prereleases, and downgrades are skipped; failures retry after one hour and unready watchers automatically roll back.
+
+```bash
+"$HOME/Library/Application Support/CodexRingside/bin/codex-ringside" update           # Update now
+"$HOME/Library/Application Support/CodexRingside/bin/codex-ringside" update --check   # Check only
+"$HOME/Library/Application Support/CodexRingside/bin/codex-ringside" update --disable # Disable auto-update
+"$HOME/Library/Application Support/CodexRingside/bin/codex-ringside" update --enable  # Enable auto-update
+```
+
+Logs live at `~/Library/Logs/CodexRingside/update.log` and `update.err.log`. Version-pinned installs still follow future stable releases unless you run `update --disable`.
+
+### Status & troubleshooting
 
 ```bash
 "$HOME/Library/Application Support/CodexRingside/bin/codex-ringside" status
 ```
 
-Look for `agent: "running"`, `cdp.windows[].card.placed`, and `cdp.windows[].background.applied`. `card.replacesNative` confirms replacement of the native usage icon; `card.credits` and `card.plan` show current allowance details. `nativeGlass: false` means the host disables native glass. `startup.event` and `startup.reason` explain pending or skipped handoffs; `ageMs` and `inputIdleMs` show process age and input idle time at that decision. Status may contain private paths and window URLs; redact it before sharing.
+| Field | What to look for |
+| --- | --- |
+| `agent: "running"` | Background agent is active |
+| `cdp.windows[].card.placed` | Sidebar ring placed (`replacesNative: true` confirms in-place replacement) |
+| `cdp.windows[].background.applied` | Background active (`nativeGlass: false` means host glass is currently paused) |
+| `cdp.windows[].taskTabs` | Mode, visibility, group/task counts, and last refresh status |
+| `update` | Installed/latest versions, preference, check times (Unix ms), and last error |
+| `startup.event` / `startup.reason` | Why a handoff waited or skipped (`ageMs`, `inputIdleMs`, `desktopUpdate`, `shown`) |
 
-`cdp.windows[].taskTabs` reports the mode, visibility, group and task counts, and whether the last refresh failed. In the default mode, the bar hides when there are no matching tasks or pinned projects.
+> Redact private paths and window URLs before sharing `status` output. If rings are missing, check the signed-in host path, port `39222`, and `~/Library/Logs/CodexRingside`.
 
-If no ring appears, verify the signed-in host, application path and whether port 39222 is occupied. Node and Command Line Tools checks apply only to npm/source installations. A missing release asset means that version does not contain a standalone bundle; use 0.2.0 or later. A checksum or download failure stops before changing the installed app; retry when the network is available. Installing while the host is open does not trigger a restart. Save your work and reopen its original icon when convenient. Check `~/Library/Logs/CodexRingside` for errors.
-
-Missing or expired allowance data is shown as unavailable. Account switches reset the app-server connection. The number of rings follows the valid allowance windows returned for your account.
-
-## Startup safeguards
-
-If only a page or renderer restarts and the debug port remains available, the agent immediately schedules a rescan on context reset in addition to its five-second periodic scan.
-
-For ordinary launches, only a new instance discovered within eight seconds is considered. Before handoff it must be the only instance, fully launched, in the foreground, and have received no keyboard, click or scroll input since launch. Its command line must be known with no debug port, port 39222 must be free, and the previous attempt must be over 120 seconds old.
-
-**After a desktop update or managed soft restart**, Ringside matches the replacement process within three minutes for a build change (or within 60 seconds when a debug-enabled session relaunches with the same build, including across brief process overlaps). That replacement qualifies for update recovery:
-
-- If the new process stays in the background without ever showing a foreground window, Ringside can reopen it there once it has finished launching and is at least three seconds old, without requesting focus.
-- System input counters include activity in other apps and in-app restart clicks. Ringside discounts input while the replacement has not yet displayed a foreground window and window visibility is known. Foreground handoff still waits for one second of inactivity, and any new input after a foreground window appears (or when visibility is unknown) cancels the handoff. One update recovery is allowed after an initial launch within the 120-second cooldown window (subject to a 10-second minimum gap).
-
-Temporary failures to read arguments, overlapping old/new processes, a retiring port listener and a window still starting are retried until thirty seconds after launch. The native helper checks process changes once per second to catch missed workspace launch notifications. Unchanged state does not spawn additional snapshot processes. In `status`, `startup.desktopUpdate` identifies an update and `startup.shown` records whether Ringside brought the reopened window forward. If startup is skipped or times out, save your work, quit with ⌘Q and reopen the original icon, waiting for the rings before interacting.
-
-An app already running when the agent starts is never handed off. Only normal system `terminate()` is used: refusal or a ten-second exit timeout ends the attempt. User activity during handoff prevents focus stealing. Normal startup can take a few extra seconds and show the window reopening once.
-
-## Uninstall
+### Uninstall
 
 ```bash
 "$HOME/Library/Application Support/CodexRingside/bin/codex-ringside" uninstall
 ```
 
-This removes current and legacy agents and the update job, moves the private Node runtime and program/settings/logs to the Trash and removes injected UI. Backups remain. The desktop application bundle is unchanged. The debug port remains active until that desktop process exits; the next ordinary launch has no Ringside debug flag.
+Removes current/legacy agents and the update job, moves the private Node runtime, program, settings, and logs to the Trash, and removes injected UI. Backups are kept and the desktop app bundle is unchanged. Port `39222` closes once that desktop process exits.
+
+<details>
+<summary><b>Expand for Codex Plus migration, architecture & startup safeguards</b></summary>
+
+#### Migration from Codex Plus & backups
+
+- Existing Ringside settings take precedence; first migration preserves old Codex Plus settings/images, retires `com.codexplus.agent`, and writes backups + `receipt.json` under `CodexRingside Backups/install-*`. A lock serializes install, update, and uninstall. Uninstall preserves backups (remove manually once satisfied; keep them local).
+- Reinstalling preserves observe mode. To re-enable startup handoff, stop the agent, set `allowClientRestart: true` in `settings.json`, then reinstall.
+- npm/source users can run `npx codex-ringside@latest update` to transition the managed copy to the standalone bundle without modifying their checkout.
+
+#### How it works
+
+- **Allowance data**: Runs the host's bundled `codex app-server` and queries `account/rateLimits/read` over stdio every 60 seconds while connected.
+- **UI injection**: Connects via loopback Chrome DevTools Protocol (`127.0.0.1:39222`) without touching the integrity-protected `app.asar`.
+- **Startup handoff**: Uses only normal system `terminate()` (aborting on refusal or 10s timeout) to reopen a fresh ordinary launch once with the debug flag.
+
+#### Startup safeguards
+
+- **Renderer/page reloads**: While the debug port remains open, context resets schedule an immediate rescan alongside the 5-second periodic scan.
+- **Ordinary launches**: Only a sole new instance discovered within 8 seconds qualifies (pre-existing sessions are never touched). It must be fully launched, in the foreground, idle since launch, with no debug port, free port `39222`, and >120s since the previous attempt.
+- **Desktop update & soft-restart recovery**: Matches replacement processes within 3 minutes for build changes (or 60s for same-build debug relaunches, including brief overlaps). Background-only replacements may reopen silently after 3s without stealing focus; foreground handoffs still wait for 1s of inactivity. One update recovery may cross the 120s cooldown (10s minimum gap). The native helper polls process changes once per second and retries transient startup races for up to 30 seconds.
+
+</details>
+
+---
 
 ## Security and privacy
 
-Ringside starts the host's bundled `codex app-server`, reads `account/rateLimits/read` over stdio and refreshes every 60 seconds while a host window is connected. It injects UI through local Chrome DevTools Protocol port 39222 without modifying the signed app bundle.
+- **Unauthenticated local debug port**: `127.0.0.1:39222` binds only to loopback, but any local process can execute JavaScript in the Codex renderer through it. **Never expose, forward, or proxy port 39222.** Use Ringside only where you trust other local software.
+- **Zero telemetry, minimal local access**: Task tabs read sidebar metadata inside the renderer and store only the display mode and hashed project IDs. Ringside does not open project files or the conversation database, and checks only `auth.json`'s modification time to detect account switches.
+- **Local usage metadata**: First hover reads JSONL usage metadata under `sessions/` and `archived_sessions/` in `CODEX_HOME` (default `~/.codex`, including `.jsonl.zst` when supported) plus titles from `session_index.jsonl`. Message bodies are skipped, results remain in memory only, and data is never uploaded or written to disk. Matching scopes strictly to the server account ID when provided (flagging unscoped data otherwise).
+- **Auto-effort boundary**: Local rules keep drafts in the window. Choosing a classifier model sends up to 4,096 characters of the first draft (both ends for long drafts) via the bundled Codex CLI for an ephemeral read-only call (using extra allowance), without files, history, or local logging.
+- **Public feeds & updates**: The reset radar anonymously polls [Codex Forecast](https://codex.lunarwerx.com/) and [Codex Resets](https://codex-resets.com/zh-CN) at most every 5 minutes; auto-updates query the public GitHub Release API (`update --disable` turns it off). Neither sends account tokens, local settings, paths, or images.
+- **Local media**: Selected images and cached wallpapers stay locally in `CodexRingside/user-images` and `CodexRingside/background`.
 
-**The debug endpoint has no authentication.** Local software can execute JavaScript in the desktop renderer through it. Never expose, forward or proxy port 39222. Use this add-on only where you trust the other local software.
+See [SECURITY.md](SECURITY.md) for full details and private vulnerability reporting.
 
-Task tabs use sidebar metadata in the window. Preferences store the display mode and hashed IDs of pinned projects. Ringside has no telemetry and does not open project files or the conversation database.
+---
 
-Automatic effort saves its switches, bounds, classifier and execution model IDs and speed preferences. While enabled, Ringside queries the sign-in type and model catalog. Local classification keeps draft text inside the window. Selecting a judge sends up to 4,096 characters from the first draft (both ends for long drafts) through the background agent to the bundled Codex CLI for an ephemeral read-only classification with the current ChatGPT login. Ringside does not attach files, conversation history or project contents, or write the draft to its own logs or settings.
+## Development and contributing
 
-The first hover reads usage metadata from JSONL files under `sessions/` and `archived_sessions/` in `CODEX_HOME` (default `~/.codex`), including `.jsonl.zst` when supported. Task names come from `session_index.jsonl`. Ringside skips message bodies, keeps the report in memory and sends it only to the requesting desktop window. It never uploads the report or writes it to disk.
-
-When the server supplies an account ID, only matching sessions count. Otherwise only records without an account ID count, and they may span multiple accounts. The panel flags unscoped results and warns when records cannot be read or matched.
-
-Ringside checks only the modification time of `auth.json`. The host CLI makes its own network requests. Automatic updates request the public GitHub release API and assets without account tokens or local settings, paths or images. Use `update --disable` to stop automatic requests.
-
-Global reset forecast reminders are enabled by default and fetch public read-only data from [Codex Forecast](https://codex.lunarwerx.com/) (`/api/v1/forecast`, `/stats`) and [Codex Resets](https://codex-resets.com/zh-CN) (`/api/v1/status`, `/api/v1/resets`, `/zh-CN.md`) at most once every 5 minutes while a host window is connected. No account, prompt or local data is sent. In-UI badges highlight scheduled resets, watch/hint boosts, high probability or recently landed resets without system notifications, and hovering offers a localized Chinese **重置雷达** tab with intervals, reset categories and translated announcements. Turn it off or change the threshold (20%–80%) under Appearance & Layout.
-
-The panel and CLI copy newly selected images to `CodexRingside/user-images` so the agent can use them even if the original moves. The panel may resize large images first. Converted images and wallpapers are cached in `CodexRingside/background`. Images and settings stay on your Mac. See [SECURITY.md](SECURITY.md).
-
-## Development
+Development requires **Node.js 22+** and **Xcode Command Line Tools** (not needed for one-command end users). There are zero runtime npm dependencies.
 
 ```bash
 git clone https://github.com/tccpc/codex-ringside.git
@@ -335,8 +433,9 @@ npm ci --ignore-scripts
 npm run verify
 ```
 
-Development requires Node.js 22+ and Xcode Command Line Tools. Verification runs syntax checks, unit tests and tests the actual packed CLI and Swift source. `npm run build:standalone` builds a native release bundle; `npm run check:standalone` tests its real runtime, helper, installation and rollback with simulated services and unusable system development tools. There are no runtime npm dependencies. CI covers Node.js 22/24/26 and compiles on Apple Silicon and Intel macOS. Full host compatibility requires a real signed-in client.
+- `npm run verify`: Runs syntax checks, unit tests, and packs/compiles the CLI and Swift helper.
+- `npm run build:standalone`: Builds a standalone release bundle for the current architecture.
+- `npm run check:standalone`: Verifies real bundled Node, helper, install, reinstall, and rollback with system dev tools disabled.
+- **Browser fixture**: Run `python3 -m http.server 4173 --bind 127.0.0.1` and open `http://127.0.0.1:4173/test/fixtures/card.html` (uses simulated data and gradients).
 
-For the browser-only fixture, run `python3 -m http.server 4173 --bind 127.0.0.1` from the checkout and open `http://127.0.0.1:4173/test/fixtures/card.html`. It uses simulated data and gradient images.
-
-See [CONTRIBUTING.md](CONTRIBUTING.md), [release guide](docs/RELEASING.md) and [changelog](CHANGELOG.md). Distributed under [MIT](LICENSE), with upstream notices in [NOTICE](NOTICE).
+Issues and pull requests are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md), [docs/RELEASING.md](docs/RELEASING.md), [CHANGELOG.md](CHANGELOG.md), [LICENSE](LICENSE), and [NOTICE](NOTICE).
